@@ -85,6 +85,25 @@ httplib::Server::Handler guarded(F f) {
     };
 }
 
+// Windows settings pages the app may open (nothing else can be launched)
+bool open_settings_page(const std::string& page) {
+#ifdef _WIN32
+    const wchar_t* target = nullptr;
+    if (page == "storage")            target = L"ms-settings:storagesense";
+    else if (page == "temp-files")    target = L"ms-settings:storagepolicies";
+    else if (page == "apps")          target = L"ms-settings:appsfeatures";
+    else if (page == "restore")       target = L"SystemPropertiesProtection.exe";
+    else if (page == "virtual-memory") target = L"SystemPropertiesPerformance.exe";
+    if (!target) return false;
+    auto rc = reinterpret_cast<intptr_t>(
+        ShellExecuteW(nullptr, L"open", target, nullptr, nullptr, SW_SHOWNORMAL));
+    return rc > 32;
+#else
+    (void)page;
+    return false;
+#endif
+}
+
 bool reveal_in_explorer(const std::string& path) {
 #ifdef _WIN32
     std::wstring wpath = fs::path(std::u8string(
@@ -239,6 +258,65 @@ int run_api_server(Engine& engine, const ServerOptions& opts) {
         try { id = std::stoll(req.get_param_value("snapshot")); }
         catch (...) { throw BadRequestError("Invalid snapshot id"); }
         send_json(res, engine.diff(id, param_size(req, "limit", 200)));
+    }));
+
+    // ── Storage intelligence ──────────────────────────────────────
+    srv.Get("/api/categories", guarded([&](auto&, auto& res) { send_json(res, engine.categories()); }));
+    srv.Get("/api/classify", guarded([&](const httplib::Request& req, httplib::Response& res) {
+        send_json(res, engine.classify(req.get_param_value("path")));
+    }));
+    srv.Get("/api/advice", guarded([&](auto&, auto& res) { send_json(res, engine.advice()); }));
+
+    srv.Post("/api/duplicates", guarded([&](const httplib::Request& req, httplib::Response& res) {
+        engine.start_duplicates(body_json(req).value("min_size", uint64_t(1) << 20));
+        send_json(res, engine.duplicates(0), 202);
+    }));
+    srv.Post("/api/duplicates/cancel", guarded([&](auto&, auto& res) {
+        engine.cancel_duplicates();
+        send_json(res, engine.duplicates(0));
+    }));
+    srv.Get("/api/duplicates", guarded([&](const httplib::Request& req, httplib::Response& res) {
+        send_json(res, engine.duplicates(param_size(req, "limit", 300)));
+    }));
+
+    srv.Post("/api/actions/recycle", guarded([&](const httplib::Request& req, httplib::Response& res) {
+        json b = body_json(req);
+        std::vector<Engine::RecycleItem> items;
+        if (b.contains("items") && b["items"].is_array())
+            for (const auto& it : b["items"])
+                if (it.is_object() && it.contains("path") && it["path"].is_string())
+                    items.push_back({it["path"].get<std::string>(), it.value("keep_folder", false)});
+        bool dry = b.value("dry_run", true);
+        send_json(res, engine.recycle(items, dry, b.value("title", "")), dry ? 200 : 202);
+    }));
+    srv.Post("/api/actions/empty-bin", guarded([&](const httplib::Request& req, httplib::Response& res) {
+        json b = body_json(req);
+        bool dry = b.value("dry_run", true);
+        send_json(res, engine.empty_bin(b.value("drive", ""), dry), dry ? 200 : 202);
+    }));
+    srv.Post("/api/actions/move", guarded([&](const httplib::Request& req, httplib::Response& res) {
+        json b = body_json(req);
+        bool dry = b.value("dry_run", true);
+        send_json(res, engine.move_folder(b.value("src", ""), b.value("dest", ""), dry), dry ? 200 : 202);
+    }));
+    srv.Post(R"(/api/actions/(\d+)/undo)", guarded([&](const httplib::Request& req, httplib::Response& res) {
+        send_json(res, engine.undo_action(std::stoll(req.matches[1])), 202);
+    }));
+    srv.Get("/api/actions/job", guarded([&](auto&, auto& res) { send_json(res, engine.action_job()); }));
+    srv.Get("/api/actions", guarded([&](const httplib::Request& req, httplib::Response& res) {
+        send_json(res, engine.list_actions(param_size(req, "limit", 100)));
+    }));
+
+    srv.Get("/api/history", guarded([&](const httplib::Request& req, httplib::Response& res) {
+        send_json(res, engine.history(req.get_param_value("path")));
+    }));
+    srv.Get("/api/alerts", guarded([&](auto&, auto& res) { send_json(res, engine.alerts()); }));
+    srv.Get("/api/settings", guarded([&](auto&, auto& res) { send_json(res, engine.settings()); }));
+    srv.Post("/api/settings", guarded([&](const httplib::Request& req, httplib::Response& res) {
+        send_json(res, engine.update_settings(body_json(req)));
+    }));
+    srv.Post("/api/open-settings", guarded([&](const httplib::Request& req, httplib::Response& res) {
+        send_json(res, {{"opened", open_settings_page(body_json(req).value("page", ""))}});
     }));
 
     srv.Post("/api/reveal", guarded([&](const httplib::Request& req, httplib::Response& res) {

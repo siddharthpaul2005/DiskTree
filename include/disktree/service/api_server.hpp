@@ -33,6 +33,9 @@ namespace disktree::service {
 //   GET    /api/snapshots              POST /api/snapshots {label}
 //   DELETE /api/snapshots/<id>         GET  /api/diff?snapshot=<id>&limit=
 //   POST   /api/reveal {path}          (show the item in Explorer)
+//   Phase 2 (storage intelligence): /api/categories, /api/classify,
+//   /api/advice, /api/duplicates, /api/actions/..., /api/history,
+//   /api/alerts, /api/settings, /api/open-settings. See api_server.cpp.
 //   POST   /api/shutdown
 // ════════════════════════════════════════════════════════════════
 struct ServerOptions {

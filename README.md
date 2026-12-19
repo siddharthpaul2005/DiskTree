@@ -94,6 +94,30 @@ The **Drive space** card on the Overview splits the drive into three parts: *fil
 
 Save a scan as a snapshot, then compare a later scan with it to see which folders and files were added, removed, grew or shrank. Snapshots are shared with the command-line tool.
 
+### What everything is
+
+A classifier labels every folder and file twice: by **category** (Videos, Photos, Music, Documents, Archives, Code, Apps, Games, System, Other) and by **role**: your files, an installed app, rebuildable build output, cache and temporary files, leftovers from removed programs, Windows itself, or the Recycle Bin. Each label comes with a confidence and a one-line reason. It uses known Windows and app locations, the installed-programs list from the registry, project markers (`node_modules` next to `package.json`, Cargo's `target`, .NET `bin`/`obj`, Python virtual environments and more) and folder age. Explore shows the label of the folder you're in, and the Overview splits the scan by category and role.
+
+### Clean up
+
+**Clean up** turns the labels into suggestions, grouped as temporary files and caches, developer junk, old downloads, large old files, leftovers and the Recycle Bin. Each suggestion shows its size, a risk badge (*Safe*, *Check first*, *Careful*) and why it's suggested. Only *Safe* items start selected. Space that only Windows can free, such as restore points or the page file, is listed with a button that opens the right Settings page.
+
+- Removed items go to the **Recycle Bin**. Before anything happens you see a dry run: exactly what will go and what will be skipped. Files another program has open are skipped and counted.
+- Every cleanup is listed in **Activity** and can be **undone**: items come back from the Recycle Bin to exactly where they were.
+- Emptying the Recycle Bin is the one action that can't be undone, and DiskTree says so before it runs.
+
+### Duplicates
+
+**Duplicates** finds files with identical contents (not just the same name) among your own files, comparing sizes first, then the start and end of each file, then a full SHA-256 hash. The oldest copy of each set is kept by default; the extra copies go to the Recycle Bin.
+
+### Move a folder to another drive
+
+From Explore, **Move to another drive…** copies a folder to another drive, checks the copy, then leaves a link (a directory junction) at the old path, so programs keep working. It shows a plan first (size, free space at the destination, anything that blocks the move) and can be undone from Activity.
+
+### Trends and alerts
+
+While DiskTree is open it notes each drive's free space every hour. **Trends** charts used space over time and forecasts when each drive will be full. DiskTree warns you, with a desktop notification, when a drive is nearly full or will be full within two weeks. It also keeps one automatic snapshot a day of what you scan (the 10 newest per folder) and shows **what grew** since the last one. Both can be turned off in Trends.
+
 ### Restart as administrator
 
 Windows keeps some folders closed to normal programs, including `C:\Windows\Temp`, other users' profiles and restore points. When a scan finds such folders, DiskTree offers **Restart as administrator**. Windows asks for permission, DiskTree restarts with administrator rights and scans the same drive again, now including those folders. Even then DiskTree only reads names and sizes.
@@ -118,10 +142,10 @@ With administrator rights, DiskTree also measures the drive's file table directl
 
 ## Privacy and security
 
-- **Read-only.** DiskTree reads file names, sizes and dates. It never moves, changes, deletes or opens your files' contents, including in administrator mode.
+- **Nothing changes without you.** Scanning reads only file names, sizes and dates. DiskTree moves or removes files only when you confirm a cleanup, always shows a dry run first, and sends removed items to the Recycle Bin so you can undo it. The duplicate finder reads file contents to compare them, on your PC only. Windows folders, Program Files and your user folders themselves are protected and can't be removed.
 - **Offline.** No telemetry, no accounts. The only network request is the update check, which reads the public [GitHub releases](https://github.com/siddharthpaul2005/DiskTree/releases) list.
 - **Local only.** The scanning engine runs as a background process that listens on `127.0.0.1` on a random port, rejects requests without a random per-launch token, refuses browser pages from other origins, and exits when the app closes.
-- **Your data stays put.** Snapshots are kept in `%LOCALAPPDATA%\DiskTree\disktree.db` (SQLite) on your PC.
+- **Your data stays put.** Snapshots, the cleanup history and drive-space readings are kept in `%LOCALAPPDATA%\DiskTree\disktree.db` (SQLite) on your PC.
 
 Found a security issue? Please report it privately through [GitHub security advisories](https://github.com/siddharthpaul2005/DiskTree/security/advisories/new) rather than a public issue.
 
@@ -274,6 +298,18 @@ All requests need the `X-DiskTree-Token` header. Responses are JSON.
 | `GET` | `/api/search` | Files and folders by name: `q`, `limit` |
 | `GET` `POST` `DELETE` | `/api/snapshots`, `/api/snapshots/{id}` | List, save, delete snapshots |
 | `GET` | `/api/diff` | Compare the current scan with a snapshot: `snapshot`, `limit` |
+| `GET` | `/api/categories` | Space by category and by role, from the classifier |
+| `GET` | `/api/classify` | A file's or folder's label, confidence and reason: `path` |
+| `GET` | `/api/advice` | Cleanup suggestions, grouped, with risk and reason |
+| `POST` `GET` | `/api/duplicates`, `/api/duplicates/cancel` | Start, follow or cancel a duplicate search: `{ min_size }` |
+| `POST` | `/api/actions/recycle` | Move items to the Recycle Bin: `{ items: [{ path, keep_folder }], dry_run, title }` |
+| `POST` | `/api/actions/move` | Move a folder to another drive and leave a link: `{ src, dest, dry_run }` |
+| `POST` | `/api/actions/empty-bin` | Empty one drive's Recycle Bin: `{ drive, dry_run }` |
+| `POST` | `/api/actions/{id}/undo` | Undo a cleanup or move |
+| `GET` | `/api/actions`, `/api/actions/job` | Cleanup history; progress of the running action |
+| `GET` | `/api/history`, `/api/alerts` | Drive-space history and forecast; current low-space alerts |
+| `GET` `POST` | `/api/settings` | Automatic snapshots and alerts on or off |
+| `POST` | `/api/open-settings` | Open a Windows Settings page: `{ page }` |
 | `POST` | `/api/reveal` | Show a path in File Explorer |
 | `POST` | `/api/shutdown` | Stop the engine |
 
@@ -306,6 +342,7 @@ DiskTree/
 ├── include/disktree/        Engine headers
 │   ├── core/                Scanner, Builder, Index, ScanArena, snapshots, models
 │   ├── service/             Engine service and local API server
+│   ├── intel/               Classifier, cleanup advisor, duplicates, safe actions, history
 │   ├── platform/            Drives, known folders, administrator access
 │   ├── interfaces/          Terminal UI (FTXUI) and web UI (cpp-httplib)
 │   ├── export/              JSON and CSV
@@ -385,9 +422,9 @@ The installers are written to `app\src-tauri\target\release\bundle\nsis\` (`.exe
 
 | Suite | Command | Covers |
 |---|---|---|
-| Engine unit tests (Catch2) | `powershell -ExecutionPolicy Bypass -File scripts\build.ps1 -Test` | Scanning, hard links, roll-up, index, snapshots and diff, export, the engine service and API |
+| Engine unit tests (Catch2) | `powershell -ExecutionPolicy Bypass -File scripts\build.ps1 -Test` | Scanning, hard links, roll-up, index, snapshots and diff, export, the engine service and API, the classifier and advisor on a simulated PC, duplicates, Recycle Bin and undo, moving a folder to another drive, forecasts |
 | UI unit tests (Vitest) | `cd app; npm test` | Formatting, colours, API client, chart layout |
-| End-to-end (Playwright) | `cd app; npx playwright test` | A real engine and the real UI in Microsoft Edge: scans a generated folder with known sizes and goes through every view |
+| End-to-end (Playwright) | `cd app; npx playwright test` | A real engine and the real UI in Microsoft Edge: scans generated folders with known sizes, goes through every view, recycles a suggestion and undoes it |
 
 Every push and pull request to `main` runs all three on GitHub Actions ([`ci.yml`](.github/workflows/ci.yml)).
 
@@ -410,7 +447,7 @@ The workflow builds and tests everything, then publishes a GitHub release with t
 | Phase | Focus | Status |
 |---|---|---|
 | **1** | Desktop app: drive, whole-PC and folder scans, three views, search, snapshots, drive space, administrator mode, installers | ✅ v1.1 |
-| **2** | Cleanup advisor: find caches, duplicates, old downloads and leftovers, with safe, reviewable suggestions | Planned |
+| **2** | Storage intelligence: a classifier that labels every file and folder by category and role (your data, app, cache, regenerable, leftover, system); a cleanup advisor built on it; duplicate and stale-file finders; safe actions (Recycle Bin, move a folder to another drive, undo, dry run); growth history, a "drive full" forecast and low-space alerts | In development (v1.2) |
 | **3** | Knowledge graph and AI assistant: ask questions about your storage in plain language | Planned |
 | **4** | Instant scans from the NTFS master file table and USN journal, a desktop widget, Microsoft Store | Planned |
 

@@ -29,6 +29,23 @@ if (!process.env.E2E_FIXTURE) {
   file("Downloads/ubuntu-test.iso", 2_000_000);
   file("readme.md", 1_000);
   process.env.E2E_FIXTURE = root;
+
+  // Cleanup fixture: a node project and two identical photos. It lives in the
+  // build folder, not %TEMP%, because DiskTree treats all of %TEMP% as junk.
+  const clean = join(repo, "build", `e2e-cleanup-${process.pid}`);
+  rmSync(clean, { recursive: true, force: true });
+  const put = (rel: string, data: Buffer) => {
+    const p = join(clean, rel);
+    mkdirSync(join(p, ".."), { recursive: true });
+    writeFileSync(p, data);
+  };
+  put("web-app/package.json", Buffer.from('{"name":"web-app"}'));
+  put("web-app/node_modules/left-pad/index.js", Buffer.alloc(1_500_000, 3));
+  const photo = Buffer.alloc(2_000_000);
+  for (let i = 0; i < photo.length; i++) photo[i] = (i * 31) & 0xff;
+  put("Photos/beach.jpg", photo);
+  put("Backup/beach copy.jpg", photo);
+  process.env.E2E_CLEANUP = clean;
   process.env.E2E_DB = join(tmpdir(), `disktree-e2e-${process.pid}.db`);
 }
 if (!existsSync(engine)) throw new Error(`Build the engine first: ${engine}`);

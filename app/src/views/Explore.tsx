@@ -1,13 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { arc as d3arc } from "d3-shape";
 import { useApp } from "../state";
-import { WHOLE_PC, type NodeResponse } from "../lib/types";
+import { WHOLE_PC, type Classification, type NodeResponse } from "../lib/types";
 import { formatBytes, formatCount, formatPct, middleEllipsis } from "../lib/format";
 import { childColor, itemKey, layoutPartition, nodeColor, topAncestor, type PNode } from "../lib/tree";
 import { LoadError, Loading, PageHead, Tooltip, type TipContent } from "../components/common";
 import { RankedList } from "../components/RankedList";
 import { Breadcrumb } from "../components/Breadcrumb";
-import { IconFlow, IconReveal, IconUp } from "../components/Icons";
+import { IconFlow, IconMove, IconReveal, IconUp } from "../components/Icons";
+import { MoveDialog } from "../components/actions";
+import { ROLE_COLORS } from "../lib/colors";
 
 const RINGS = 3;
 
@@ -19,6 +21,15 @@ export function ExploreView() {
   const [hot, setHot] = useState<string | null>(null);
   const [tip, setTip] = useState<{ tip: TipContent; x: number; y: number } | null>(null);
   const path = focus || result?.scan_path || "";
+  const [cls, setCls] = useState<Classification | null>(null);
+  const [moving, setMoving] = useState(false);
+
+  useEffect(() => {
+    let live = true;
+    setCls(null);
+    if (path && path !== WHOLE_PC) api.classify(path).then((c) => live && setCls(c)).catch(() => {});
+    return () => { live = false; };
+  }, [api, path, generation]);
 
   useEffect(() => {
     let live = true;
@@ -41,6 +52,9 @@ export function ExploreView() {
 
   if (!result) return null;
   const atRoot = !data || data.breadcrumb.length <= 1;
+  // Whole folders can move to another drive; drive roots and the scan itself can't
+  const canMove = !!data && !atRoot && data.path !== WHOLE_PC && !/^[A-Za-z]:\\?$/.test(data.path)
+    && cls?.role !== "system" && cls?.role !== "trash";
 
   return (
     <>
@@ -58,9 +72,16 @@ export function ExploreView() {
         <div className="glass" style={{ padding: "8px 10px", display: "flex", alignItems: "center", gap: 8 }}>
           {data ? <Breadcrumb crumbs={data.breadcrumb} onGo={setFocus} /> : <span className="hint">{error ? "" : "Loading…"}</span>}
           {data && data.path !== WHOLE_PC && (
-            <button className="btn small" style={{ marginLeft: "auto" }} onClick={() => reveal(data.path)}>
-              <IconReveal /> Show in File Explorer
-            </button>
+            <div style={{ marginLeft: "auto", display: "flex", gap: 8 }}>
+              {canMove && (
+                <button className="btn small" onClick={() => setMoving(true)} title="Copy it to another drive and leave a link here">
+                  <IconMove /> Move to another drive…
+                </button>
+              )}
+              <button className="btn small" onClick={() => reveal(data.path)}>
+                <IconReveal /> Show in File Explorer
+              </button>
+            </div>
           )}
         </div>
         <div className="explore">
@@ -87,6 +108,14 @@ export function ExploreView() {
                 <div className="card-sub">
                   {data ? `${formatBytes(data.size)} · ${formatCount(data.files)} files · ${formatCount(data.dirs)} folders` : ""}
                 </div>
+                {cls && cls.role !== "unknown" && (
+                  <div className="cls-note" title={cls.from ? `Label from ${cls.from}` : undefined}>
+                    <span className="role-tag" style={{ borderColor: ROLE_COLORS[cls.role] }}>
+                      <span className="swatch" style={{ background: ROLE_COLORS[cls.role] }} />{cls.role_label}
+                    </span>
+                    <span className="muted">{cls.reason}</span>
+                  </div>
+                )}
               </div>
             </div>
             <div className="list-scroll">
@@ -109,6 +138,7 @@ export function ExploreView() {
         </div>
       </div>
       <Tooltip tip={tip?.tip ?? null} x={tip?.x ?? 0} y={tip?.y ?? 0} />
+      {moving && data && <MoveDialog src={data.path} size={data.size} onClose={() => setMoving(false)} />}
     </>
   );
 }

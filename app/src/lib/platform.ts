@@ -63,10 +63,10 @@ export async function appVersion(): Promise<string> {
 }
 
 /** Native folder picker; null when cancelled or unavailable. */
-export async function pickFolder(): Promise<string | null> {
+export async function pickFolder(title = "Choose a folder to scan"): Promise<string | null> {
   if (!isTauri) return null;
   const { open } = await import("@tauri-apps/plugin-dialog");
-  const r = await open({ directory: true, multiple: false, title: "Choose a folder to scan" });
+  const r = await open({ directory: true, multiple: false, title });
   return typeof r === "string" ? r : null;
 }
 
@@ -77,4 +77,18 @@ export async function openExternal(url: string): Promise<void> {
   } else {
     window.open(url, "_blank", "noopener");
   }
+}
+
+/** Native desktop notification (asks for permission the first time). */
+export async function notifyDesktop(title: string, body: string): Promise<void> {
+  try {
+    if (isTauri) {
+      const n = await import("@tauri-apps/plugin-notification");
+      let ok = await n.isPermissionGranted();
+      if (!ok) ok = (await n.requestPermission()) === "granted";
+      if (ok) n.sendNotification({ title, body });
+    } else if (typeof Notification !== "undefined" && Notification.permission === "granted") {
+      new Notification(title, { body });
+    }
+  } catch { /* notifications are best effort */ }
 }

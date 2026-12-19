@@ -56,3 +56,5 @@ app/playwright-report/
 app/src-tauri/target/
 app/src-tauri/gen/
 app/src-tauri/binaries/
+
+/.claude
