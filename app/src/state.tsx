@@ -3,7 +3,9 @@ import type { Api } from "./lib/api";
 import { WHOLE_PC, type ScanResultInfo, type ScanStatus } from "./lib/types";
 import { restartAsAdmin as shellRestartAsAdmin, takeStartupScan } from "./lib/platform";
 
-export type View = "home" | "overview" | "explore" | "flow" | "search" | "snapshots";
+export type View =
+  | "home" | "overview" | "explore" | "flow" | "search" | "snapshots"
+  | "cleanup" | "duplicates" | "trends" | "activity";
 
 interface AppState {
   api: Api;
@@ -25,6 +27,9 @@ interface AppState {
   cancelScan: () => Promise<void>;
   reveal: (path: string) => void;
   notify: (message: string, error?: boolean) => void;
+  /** Increments after every cleanup action or undo, so views refresh */
+  actionsGen: number;
+  actionsChanged: () => void;
 }
 
 const Ctx = createContext<AppState | null>(null);
@@ -43,6 +48,8 @@ export function AppProvider({ api, notify, children }: { api: Api; notify: AppSt
   const [online, setOnline] = useState(true);
   const [elevated, setElevated] = useState(false);
   const [fullRead, setFullRead] = useState(false);
+  const [actionsGen, setActionsGen] = useState(0);
+  const actionsChanged = useCallback(() => setActionsGen((g) => g + 1), []);
   // True from the moment we start a scan until the engine reports it stopped.
   // Completion is detected from this, not from timestamps: two scans of a
   // small folder can finish within the same second.
@@ -152,7 +159,7 @@ export function AppProvider({ api, notify, children }: { api: Api; notify: AppSt
   return (
     <Ctx.Provider value={{
       api, status, result, generation, online, elevated, restartAsAdmin, view, focus, go, setFocus,
-      startScan, cancelScan, reveal, notify,
+      startScan, cancelScan, reveal, notify, actionsGen, actionsChanged,
     }}>
       {children}
     </Ctx.Provider>

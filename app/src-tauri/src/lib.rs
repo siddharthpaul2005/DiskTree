@@ -323,6 +323,7 @@ pub fn run() {
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main(app)))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_notification::init())
         .manage(engine.clone())
         .manage(StartupScan(Mutex::new(launch.rescan)))
         .invoke_handler(tauri::generate_handler![

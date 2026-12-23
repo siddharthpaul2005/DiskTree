@@ -370,6 +370,8 @@ static int run_serve(uint16_t port, const std::string& token, uint32_t parent_pi
                      const std::string& db) {
     disktree::service::Engine::Options eo;
     if (!db.empty()) eo.db_path = db;
+    eo.sample_usage  = true;
+    eo.auto_snapshot = true;
     disktree::service::Engine engine(eo);
 
     disktree::service::ServerOptions so;

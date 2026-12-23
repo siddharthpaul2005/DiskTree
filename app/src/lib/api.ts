@@ -1,6 +1,7 @@
 import type {
-  DiffResponse, Drive, ExtensionStat, FileItem, DirItem, Health, NodeResponse, Place,
-  ScanStatus, SearchResponse, Snapshot,
+  ActionJob, ActionRecord, Advice, CategoriesResponse, Classification, DiffResponse, Drive,
+  DriveAlert, DuplicatesResponse, ExtensionStat, FileItem, DirItem, Health, HistoryResponse,
+  MovePlan, NodeResponse, Place, RecyclePlan, ScanStatus, SearchResponse, Settings, Snapshot,
 } from "./types";
 
 export class ApiError extends Error {
@@ -81,4 +82,48 @@ export class Api {
   diff(id: number, limit = 200) { return this.request<DiffResponse>("GET", "/api/diff", { snapshot: id, limit }); }
 
   reveal(path: string) { return this.request<{ opened: boolean }>("POST", "/api/reveal", undefined, { path }); }
+
+  // ── Storage intelligence ──
+  categories() { return this.request<CategoriesResponse>("GET", "/api/categories"); }
+  classify(path: string) { return this.request<Classification>("GET", "/api/classify", { path }); }
+  advice() { return this.request<Advice>("GET", "/api/advice"); }
+
+  findDuplicates(minSize = 1024 * 1024) {
+    return this.request<DuplicatesResponse>("POST", "/api/duplicates", undefined, { min_size: minSize });
+  }
+  cancelDuplicates() { return this.request<DuplicatesResponse>("POST", "/api/duplicates/cancel"); }
+  duplicates(limit = 300) { return this.request<DuplicatesResponse>("GET", "/api/duplicates", { limit }); }
+
+  /** dryRun: only check what would happen */
+  recycle(items: { path: string; keep_folder?: boolean }[], dryRun: boolean, title = "") {
+    return this.request<RecyclePlan>("POST", "/api/actions/recycle", undefined, { items, dry_run: dryRun, title });
+  }
+  emptyBin(drive: string, dryRun: boolean) {
+    return this.request<{ drive: string; bytes: number; started?: boolean }>(
+      "POST", "/api/actions/empty-bin", undefined, { drive, dry_run: dryRun });
+  }
+  moveFolder(src: string, dest: string, dryRun: boolean) {
+    return this.request<MovePlan>("POST", "/api/actions/move", undefined, { src, dest, dry_run: dryRun });
+  }
+  undo(id: number) { return this.request<{ started: boolean }>("POST", `/api/actions/${id}/undo`); }
+  job() { return this.request<ActionJob>("GET", "/api/actions/job"); }
+  actions(limit = 100) { return this.request<ActionRecord[]>("GET", "/api/actions", { limit }); }
+
+  history(path: string) { return this.request<HistoryResponse>("GET", "/api/history", { path }); }
+  alerts() { return this.request<DriveAlert[]>("GET", "/api/alerts"); }
+  settings() { return this.request<Settings>("GET", "/api/settings"); }
+  saveSettings(s: Partial<Settings>) { return this.request<Settings>("POST", "/api/settings", undefined, s); }
+  openSettings(page: "storage" | "temp-files" | "apps" | "restore" | "virtual-memory") {
+    return this.request<{ opened: boolean }>("POST", "/api/open-settings", undefined, { page });
+  }
+
+  /** Polls the running action until it finishes; reports progress as it goes. */
+  async waitForJob(onProgress?: (j: ActionJob) => void): Promise<ActionJob> {
+    for (;;) {
+      const j = await this.job();
+      onProgress?.(j);
+      if (j.state !== "running") return j;
+      await new Promise((r) => setTimeout(r, 250));
+    }
+  }
 }

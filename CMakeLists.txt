@@ -60,6 +60,13 @@ add_library(disktree_core STATIC
     src/core/snapshot.cpp
     src/core/snapshot_store.cpp
     src/platform/drives.cpp
+    src/platform/system.cpp
+    src/intel/classifier.cpp
+    src/intel/advisor.cpp
+    src/intel/duplicates.cpp
+    src/intel/store.cpp
+    src/intel/actions.cpp
+    src/intel/history.cpp
     src/service/engine.cpp
     src/service/api_server.cpp
     src/export/json_export.cpp
@@ -94,7 +101,7 @@ target_link_libraries(disktree_core
 )
 
 if(WIN32)
-    target_link_libraries(disktree_core PUBLIC shell32 ole32)
+    target_link_libraries(disktree_core PUBLIC shell32 ole32 advapi32)
 endif()
 
 # ── Executable ──────────────────────────────────────────────────

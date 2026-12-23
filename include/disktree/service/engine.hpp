@@ -5,6 +5,9 @@
 #include "disktree/core/scanner.hpp"
 #include "disktree/core/snapshot.hpp"
 #include "disktree/core/snapshot_store.hpp"
+#include "disktree/intel/classifier.hpp"
+#include "disktree/intel/duplicates.hpp"
+#include "disktree/intel/store.hpp"
 #include "disktree/utils/progress.hpp"
 
 #include <nlohmann/json.hpp>
@@ -19,7 +22,9 @@
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <functional>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace disktree::service {
@@ -48,6 +53,13 @@ class Engine {
 public:
     struct Options {
         std::filesystem::path db_path;      // snapshot database
+        // Known folders and installed apps the classifier uses; detected
+        // from the machine when null (tests pass their own)
+        std::shared_ptr<const intel::Environment> environment;
+        // Record drive space in the background, and save an automatic
+        // snapshot after scans (the app turns these on; tests leave them off)
+        bool sample_usage  = false;
+        bool auto_snapshot = false;
     };
 
     struct ScanRequest {
@@ -98,6 +110,40 @@ public:
     void           delete_snapshot(int64_t id);
     nlohmann::json diff(int64_t snapshot_id, size_t limit) const;
 
+    // ── Storage intelligence (Phase 2) ───────────────────────────
+    // Space per category and per role of the current scan
+    nlohmann::json categories() const;
+    // Label of one folder or file: role, category, reason, ...
+    nlohmann::json classify(const std::string& path) const;
+    // Cleanup suggestions, grouped
+    nlohmann::json advice() const;
+
+    // Duplicate search runs in the background over the current scan
+    void           start_duplicates(uint64_t min_size);
+    void           cancel_duplicates();
+    nlohmann::json duplicates(size_t max_groups) const;
+
+    // Actions. With dry_run nothing changes: the response is the plan.
+    // Otherwise the action runs as a background job (see action_job()).
+    struct RecycleItem { std::string path; bool keep_folder = false; };
+    nlohmann::json recycle(const std::vector<RecycleItem>& items, bool dry_run,
+                           const std::string& title);
+    nlohmann::json empty_bin(const std::string& drive_root, bool dry_run);
+    nlohmann::json move_folder(const std::string& src, const std::string& dest_parent, bool dry_run);
+    nlohmann::json undo_action(int64_t id);
+    nlohmann::json action_job() const;
+    nlohmann::json list_actions(size_t limit) const;
+    bool           wait_job(std::chrono::milliseconds timeout) const;   // tests
+
+    // History: drive space over time, forecast, and the baseline snapshot
+    // for "what grew"; alerts for drives running out of space
+    nlohmann::json history(const std::string& scan_path) const;
+    nlohmann::json alerts() const;
+    void           record_usage(bool after_scan);
+
+    nlohmann::json settings() const;
+    nlohmann::json update_settings(const nlohmann::json& changes);
+
 private:
     struct Current {
         // Per-drive results of a whole-PC scan; they own the memory that
@@ -109,9 +155,17 @@ private:
         // Space on the drive(s) this scan covers in full (a drive root or
         // the whole PC); null for a folder scan. Read when the scan ends.
         nlohmann::json                               volume;
+        intel::Classification                        cls;
+        intel::Environment                           env;
+        int64_t                                      finished_at = 0;   // unix seconds
     };
 
     void run_scan(ScanRequest req);
+    void auto_snapshot(const Current& cur);
+    std::unordered_set<std::string> removed_since(int64_t ts) const;
+    intel::Environment environment() const;
+    void start_job(const std::string& kind, uint64_t total,
+                   std::function<nlohmann::json(std::atomic<uint64_t>&, const std::atomic<bool>&)> work);
     std::shared_ptr<const Current> current_or_throw() const;
 
     Options                                  _opts;
@@ -134,6 +188,34 @@ private:
     // latest finished result
     mutable std::shared_mutex                _result_mtx;
     std::shared_ptr<const Current>           _current;
+
+    std::unique_ptr<intel::IntelStore>       _intel;
+
+    // duplicate search (guarded by _dup_mtx)
+    mutable std::mutex                       _dup_mtx;
+    std::string                              _dup_state = "idle";   // idle|running|done|cancelled
+    std::vector<intel::DuplicateGroup>       _dup_groups;
+    std::shared_ptr<const Current>           _dup_scan;   // keeps the groups' nodes alive
+    std::atomic<uint64_t>                    _dup_done{0}, _dup_total{0};
+    std::atomic<bool>                        _dup_cancel{false};
+    std::thread                              _dup_worker;
+
+    // the one running action (guarded by _job_mtx)
+    mutable std::mutex                       _job_mtx;
+    mutable std::condition_variable          _job_cv;
+    std::string                              _job_kind;
+    std::string                              _job_state = "idle";   // idle|running|done|failed
+    nlohmann::json                           _job_result;
+    uint64_t                                 _job_total = 0;
+    std::atomic<uint64_t>                    _job_done{0};
+    std::atomic<bool>                        _job_cancel{false};
+    std::thread                              _job_worker;
+
+    // background drive-space sampling
+    std::mutex                               _sampler_mtx;
+    std::condition_variable                  _sampler_cv;
+    bool                                     _stopping = false;
+    std::thread                              _sampler;
 };
 
 } // namespace disktree::service

@@ -1,11 +1,13 @@
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 
 const fixture = process.env.E2E_FIXTURE!;
 
-async function scanFixture(page: Page) {
+async function scanFixture(page: Page, path = fixture) {
   await page.goto("");
   await expect(page.getByRole("heading", { name: "Your storage" })).toBeVisible();
-  await page.getByLabel("Folder path").fill(fixture);
+  await page.getByLabel("Folder path").fill(path);
   await page.getByRole("button", { name: "Scan folder" }).click();
   // Finishing a scan opens the overview
   await expect(page.getByRole("heading", { name: /^Overview of / })).toBeVisible({ timeout: 30_000 });
@@ -121,4 +123,60 @@ test("a bad path shows a clear error", async ({ page }) => {
   await page.getByLabel("Folder path").fill("Z:\\definitely\\not\\here");
   await page.getByRole("button", { name: "Scan folder" }).click();
   await expect(page.locator(".toast.error")).toBeVisible();
+});
+
+const cleanup = process.env.E2E_CLEANUP!;
+
+test("overview classifies space and points to cleanup", async ({ page }) => {
+  await scanFixture(page, cleanup);
+  await expect(page.getByRole("heading", { name: "What it is" })).toBeVisible();
+  await expect(page.locator(".role-grid")).toContainText("Rebuildable");
+  await expect(page.locator(".banner.cta")).toContainText("You can free");
+});
+
+test("clean up recycles a suggestion and activity undoes it", async ({ page }) => {
+  const nm = join(cleanup, "web-app", "node_modules");
+  await scanFixture(page, cleanup);
+  await page.getByRole("button", { name: "Clean up" }).first().click();
+  await expect(page.getByRole("heading", { name: "Clean up" })).toBeVisible();
+  const item = page.locator(".sugg", { hasText: "node_modules" });
+  await expect(item).toBeVisible();
+  await expect(item).toContainText("web-app");
+  // Your own photos are never suggested
+  await expect(page.locator(".sugg", { hasText: "beach.jpg" })).toHaveCount(0);
+
+  await item.getByRole("checkbox").check();
+  await page.getByRole("button", { name: /Move to Recycle Bin/ }).click();
+  const dialog = page.getByRole("dialog", { name: "Move to the Recycle Bin?" });
+  await expect(dialog).toContainText("node_modules");
+  await dialog.getByRole("button", { name: /^Move / }).click();
+  await expect(page.locator(".toast")).toContainText("Freed");
+  expect(existsSync(nm)).toBe(false);
+
+  await page.getByRole("button", { name: "Activity" }).click();
+  const row = page.locator(".activity").first();
+  await expect(row).toContainText("Done");
+  await row.getByRole("button", { name: "Undo" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Undo" }).click();
+  await expect(page.locator(".activity").first()).toContainText("Undone");
+  expect(existsSync(join(nm, "left-pad", "index.js"))).toBe(true);
+});
+
+test("duplicates finds identical files by content", async ({ page }) => {
+  await scanFixture(page, cleanup);
+  await page.getByRole("button", { name: "Duplicates" }).click();
+  await page.getByRole("button", { name: "Find duplicates" }).click();
+  const group = page.locator(".dup-group");
+  await expect(group).toHaveCount(1, { timeout: 20_000 });
+  await expect(group).toContainText("2 copies");
+  await expect(group.locator(".dup-file.keep")).toHaveCount(1);
+  await expect(page.locator(".stat").filter({ hasText: "Wasted by copies" })).toContainText("1.91 MB");
+});
+
+test("trends shows each drive", async ({ page }) => {
+  await page.goto("");
+  await page.getByRole("button", { name: "Trends" }).click();
+  await expect(page.getByRole("heading", { name: "Trends" })).toBeVisible();
+  await expect(page.locator("section[aria-label^='Drive ']").first()).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Tracking" })).toBeVisible();
 });

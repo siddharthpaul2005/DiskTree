@@ -153,3 +153,151 @@ export interface Health {
   /** Can read every folder, including ones closed to administrators */
   full_read?: boolean;
 }
+
+// ── Storage intelligence (Phase 2) ───────────────────────────────
+
+export type RoleId = "user" | "app" | "regenerable" | "cache" | "leftover" | "system" | "trash" | "unknown";
+export type Risk = "safe" | "review" | "careful";
+export type Fix = "none" | "recycle" | "settings" | "empty-bin" | "uninstall" | "info";
+
+export interface CategoryStat { id: string; label: string; size: number; files: number }
+export interface RoleStat { id: RoleId; label: string; size: number; files: number }
+export interface CategoriesResponse { categories: CategoryStat[]; roles: RoleStat[]; apps_known: number }
+
+export interface Classification {
+  path: string;
+  type: "dir" | "file";
+  role: RoleId;
+  role_label: string;
+  category: string | null;
+  risk: Risk;
+  fix: Fix;
+  confidence: number;
+  rule: string;
+  owner: string;
+  reason: string;
+  own_label?: boolean;
+  from?: string;
+}
+
+export interface Suggestion {
+  id: string;
+  group: string;
+  path: string;
+  name: string;
+  is_dir: boolean;
+  size: number;
+  files: number;
+  modified: number;
+  risk: Risk;
+  fix: Fix;
+  confidence: number;
+  rule: string;
+  owner: string;
+  reason: string;
+  keep_folder: boolean;
+}
+
+export interface AdviceGroup { id: string; title: string; blurb: string; size: number; safe_size: number; count: number }
+
+export interface Advice {
+  groups: AdviceGroup[];
+  items: Suggestion[];
+  total: number;
+  safe_total: number;
+  /** Something was removed since the scan: sizes elsewhere are out of date */
+  stale: boolean;
+  elevated: boolean;
+}
+
+export interface DuplicateGroup {
+  size: number;
+  hash: string;
+  wasted: number;
+  files: { path: string; name: string; modified: number }[];
+}
+
+export interface DuplicatesResponse {
+  state: "idle" | "running" | "done" | "cancelled";
+  bytes_done: number;
+  bytes_total: number;
+  groups: DuplicateGroup[];
+  count: number;
+  wasted: number;
+}
+
+export interface RecyclePlan {
+  dry_run: boolean;
+  items: { path: string; keep_folder: boolean; size: number; ok: boolean; problem: string }[];
+  bytes: number;
+  count: number;
+  blocked: number;
+  started?: boolean;
+}
+
+export interface MovePlan {
+  dry_run: boolean;
+  src: string;
+  dest: string;
+  bytes: number;
+  files: number;
+  dest_free: number;
+  problems: string[];
+  ok: boolean;
+  started?: boolean;
+}
+
+export interface ActionJob {
+  kind: string;
+  state: "idle" | "running" | "done" | "failed";
+  bytes_done: number;
+  bytes_total: number;
+  result: any;
+}
+
+export interface ActionRecord {
+  id: number;
+  kind: "recycle" | "move" | "empty-bin";
+  created_at: number;
+  state: "done" | "partial" | "undone" | "failed";
+  bytes: number;
+  title: string;
+  undoable: boolean;
+  src?: string;
+  dest?: string;
+  items?: { path: string; bytes: number; skipped: number; error: string }[];
+  undo_errors?: { path: string; error: string }[];
+}
+
+export interface Forecast {
+  enough_data: boolean;
+  bytes_per_day: number;
+  days_left: number;
+  full_at: number;
+  fit: number;
+  samples: number;
+  span_days: number;
+}
+
+export type AlertLevel = "none" | "warning" | "critical";
+
+export interface DriveHistory {
+  root: string;
+  label: string;
+  total: number;
+  free: number;
+  /** [unix seconds, used bytes] */
+  points: [number, number][];
+  forecast: Forecast;
+  alert: { level: AlertLevel; message: string };
+}
+
+export interface HistoryResponse {
+  drives: DriveHistory[];
+  snapshots: { id: number; created_at: number; total_size: number; label: string }[];
+  baseline: number | null;
+}
+
+export interface DriveAlert { drive: string; level: AlertLevel; message: string; free: number; total: number }
+
+export interface Settings { auto_snapshot: boolean; alerts: boolean }

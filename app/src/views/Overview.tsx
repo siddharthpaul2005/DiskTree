@@ -1,15 +1,17 @@
 import { useEffect, useMemo, useState } from "react";
 import { useApp } from "../state";
-import type { ExtensionStat, FileItem, NodeResponse, ScanResultInfo, TreeItem } from "../lib/types";
+import type { CategoriesResponse, ExtensionStat, FileItem, NodeResponse, ScanResultInfo, TreeItem } from "../lib/types";
 import { baseName, formatAgo, formatBytes, formatCount, formatDuration, formatPct, middleEllipsis } from "../lib/format";
-import { CATEGORIES, categoryOf, OTHER_COLOR, rankColor } from "../lib/colors";
+import { categoryById, categoryOf, OTHER_COLOR, rankColor, ROLE_COLORS } from "../lib/colors";
 import { LoadError, Loading, PageHead, RevealButton, Stat } from "../components/common";
 import { RankedList } from "../components/RankedList";
-import { IconRefresh, IconShield, IconSunburst } from "../components/Icons";
+import { IconBroom, IconRefresh, IconShield, IconSunburst } from "../components/Icons";
 import { canElevate } from "../lib/platform";
 
 export function OverviewView() {
-  const { api, result, generation, go, reveal, startScan, notify, elevated, restartAsAdmin } = useApp();
+  const { api, result, generation, actionsGen, go, reveal, startScan, notify, elevated, restartAsAdmin } = useApp();
+  const [cats, setCats] = useState<CategoriesResponse | null>(null);
+  const [freeable, setFreeable] = useState<{ total: number; safe: number } | null>(null);
   const [root, setRoot] = useState<NodeResponse | null>(null);
   const [files, setFiles] = useState<FileItem[] | null>(null);
   const [exts, setExts] = useState<ExtensionStat[] | null>(null);
@@ -23,27 +25,31 @@ export function OverviewView() {
     Promise.all([api.node("", 1, 12), api.topFiles(12), api.extensions(200)])
       .then(([n, f, e]) => { if (live) { setRoot(n); setFiles(f); setExts(e); } })
       .catch((e) => { if (live) setError(e?.message ?? String(e)); });
+    // Classification and advice load on their own so the page doesn't wait for them
+    api.categories().then((c) => live && setCats(c)).catch(() => {});
     return () => { live = false; };
   }, [api, generation, attempt]);
+
+  useEffect(() => {
+    let live = true;
+    setFreeable(null);
+    api.advice().then((a) => live && setFreeable({ total: a.total, safe: a.safe_total })).catch(() => {});
+    return () => { live = false; };
+  }, [api, generation, actionsGen]);
 
   const children = root?.children ?? [];
   const colorOf = (item: TreeItem, i: number) => (item.type === "other" ? OTHER_COLOR : rankColor(i));
   const keyOf = (_item: TreeItem, i: number) => `${i}`;
 
-  const categories = useMemo(() => {
-    if (!exts) return [];
-    const m = new Map<string, { size: number; count: number }>();
-    for (const e of exts) {
-      const c = categoryOf(e.ext);
-      const v = m.get(c.id) ?? { size: 0, count: 0 };
-      v.size += e.size; v.count += e.count;
-      m.set(c.id, v);
-    }
-    return CATEGORIES.map((c) => ({ ...c, ...(m.get(c.id) ?? { size: 0, count: 0 }) }))
-      .filter((c) => c.size > 0)
-      .sort((a, b) => (a.id === "other" ? 1 : 0) - (b.id === "other" ? 1 : 0) || b.size - a.size);
-  }, [exts]);
+  // Categories come from the engine's classifier: an app's or game's folder counts
+  // as Apps or Games whatever its files are called
+  const categories = useMemo(() => (cats?.categories ?? [])
+    .filter((c) => c.size > 0)
+    .map((c) => ({ ...c, color: categoryById(c.id).color }))
+    .sort((a, b) => (a.id === "other" ? 1 : 0) - (b.id === "other" ? 1 : 0) || b.size - a.size), [cats]);
   const catTotal = categories.reduce((s, c) => s + c.size, 0);
+  const roles = useMemo(() => (cats?.roles ?? []).filter((r) => r.size > 0).sort((a, b) => b.size - a.size), [cats]);
+  const roleTotal = roles.reduce((s, r) => s + r.size, 0);
 
   if (!result) return null;
   const skipped = result.skipped;
@@ -78,6 +84,17 @@ export function OverviewView() {
               : "Admin-only folders Windows keeps private"}
           />
         </div>
+
+        {freeable && freeable.total > 0 && (
+          <div className="banner cta">
+            <IconBroom style={{ width: 18, height: 18, color: "var(--gold)" }} />
+            <span className="grow">
+              You can free about <b>{formatBytes(freeable.total)}</b>
+              {freeable.safe > 0 ? <>, {formatBytes(freeable.safe)} of it safely</> : null}: caches, build output, leftovers and old downloads.
+            </span>
+            <button className="btn small primary" onClick={() => go("cleanup")}>Clean up</button>
+          </div>
+        )}
 
         <DriveSpace
           result={result}
@@ -156,10 +173,10 @@ export function OverviewView() {
             <div className="card-head">
               <div>
                 <h2 className="card-title">File types</h2>
-                <div className="card-sub">Space grouped by kind of file, based on the extension.</div>
+                <div className="card-sub">Space grouped by kind of file. Folders of installed apps and games count as Apps and Games.</div>
               </div>
             </div>
-            {error ? null : !exts ? <Loading /> : (
+            {error ? null : !cats || !exts ? <Loading /> : (
               <>
                 <div className="strip" role="img" aria-label="Space by file type">
                   {categories.map((c) => (
@@ -173,7 +190,7 @@ export function OverviewView() {
                       <span className="swatch" style={{ background: c.color }} />
                       <span className="row-name">
                         <span className="primary">{c.label}</span>
-                        <span className="secondary">{formatCount(c.count)} files · {topExts(exts, c.id)}</span>
+                        <span className="secondary">{formatCount(c.files)} files{topExts(exts, c.id) ? ` · ${topExts(exts, c.id)}` : ""}</span>
                       </span>
                       <span className="row-pct">{formatPct(catTotal ? c.size / catTotal : 0)}</span>
                       <span className="row-size" style={{ minWidth: 74 }}>{formatBytes(c.size)}</span>
@@ -184,6 +201,39 @@ export function OverviewView() {
             )}
           </section>
         </div>
+
+        {roles.length > 0 && (
+          <section className="glass card">
+            <div className="card-head">
+              <div>
+                <h2 className="card-title">What it is</h2>
+                <div className="card-sub">
+                  Space by the part it plays: your own files, installed apps, things that rebuild themselves, and what's
+                  safe to clear. {cats && cats.apps_known > 0 ? `Matched against ${formatCount(cats.apps_known)} installed apps.` : ""}
+                </div>
+              </div>
+            </div>
+            <div className="strip" role="img" aria-label="Space by role">
+              {roles.map((r) => (
+                <span key={r.id} style={{ flexGrow: r.size, flexBasis: 0, background: ROLE_COLORS[r.id] ?? OTHER_COLOR }}
+                  title={`${r.label}: ${formatBytes(r.size)}`} />
+              ))}
+            </div>
+            <div className="role-grid">
+              {roles.map((r) => (
+                <div className="mini-row" key={r.id}>
+                  <span className="swatch" style={{ background: ROLE_COLORS[r.id] ?? OTHER_COLOR }} />
+                  <span className="row-name">
+                    <span className="primary">{r.label}</span>
+                    <span className="secondary">{formatCount(r.files)} files</span>
+                  </span>
+                  <span className="row-pct">{formatPct(roleTotal ? r.size / roleTotal : 0)}</span>
+                  <span className="row-size" style={{ minWidth: 74 }}>{formatBytes(r.size)}</span>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
       </div>
     </>
   );

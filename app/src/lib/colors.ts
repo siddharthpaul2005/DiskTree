@@ -56,15 +56,32 @@ export interface Category {
 
 export const CATEGORIES: Category[] = [
   { id: "video", label: "Videos", color: "#e62429" },
-  { id: "image", label: "Pictures", color: "#ff8a1f" },
+  { id: "image", label: "Photos", color: "#ff8a1f" },
   { id: "audio", label: "Music & audio", color: "#ffc53d" },
   { id: "doc", label: "Documents", color: "#f5e6c8" },
   { id: "archive", label: "Archives & disk images", color: "#d9b45a" },
   { id: "code", label: "Code & data", color: "#fff08a" },
-  { id: "app", label: "Apps & libraries", color: "#b0303a" },
-  { id: "game", label: "Game data", color: "#ff6b5b" },
+  { id: "app", label: "Apps", color: "#b0303a" },
+  { id: "game", label: "Games", color: "#ff6b5b" },
+  { id: "system", label: "System", color: "#8c7a52" },
   { id: "other", label: "Other", color: OTHER_COLOR },
 ];
+
+export function categoryById(id: string): Category {
+  return CATEGORIES.find((c) => c.id === id) ?? CATEGORIES[CATEGORIES.length - 1];
+}
+
+/** What part a folder plays, from the engine's classifier. */
+export const ROLE_COLORS: Record<string, string> = {
+  user: "#ffc53d",
+  app: "#b0303a",
+  regenerable: "#fff08a",
+  cache: "#ff8a1f",
+  leftover: "#ff6b5b",
+  system: "#8c7a52",
+  trash: "#e62429",
+  unknown: OTHER_COLOR,
+};
 
 const EXT_TO_CAT: Record<string, string> = {};
 const add = (cat: string, exts: string) => exts.split(" ").forEach((e) => (EXT_TO_CAT[e] = cat));
