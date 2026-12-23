@@ -801,7 +801,7 @@ dependencies = [
 
 [[package]]
 name = "disktree-app"
-version = "1.1.0"
+version = "1.2.1"
 dependencies = [
  "getrandom 0.3.4",
  "serde",

@@ -5,6 +5,7 @@ add_executable(disktree_tests
     unit/test_export_utils.cpp
     unit/test_service.cpp
     unit/test_intel.cpp
+    unit/test_gate.cpp
 )
 
 target_link_libraries(disktree_tests

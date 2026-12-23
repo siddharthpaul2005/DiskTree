@@ -422,7 +422,7 @@ The installers are written to `app\src-tauri\target\release\bundle\nsis\` (`.exe
 
 | Suite | Command | Covers |
 |---|---|---|
-| Engine unit tests (Catch2) | `powershell -ExecutionPolicy Bypass -File scripts\build.ps1 -Test` | Scanning, hard links, roll-up, index, snapshots and diff, export, the engine service and API, the classifier and advisor on a simulated PC, duplicates, Recycle Bin and undo, moving a folder to another drive, forecasts |
+| Engine unit tests (Catch2) | `powershell -ExecutionPolicy Bypass -File scripts\build.ps1 -Test` | Scanning, hard links, roll-up, index, snapshots and diff, export, the engine service and API, the classifier and advisor on a simulated PC, duplicates, Recycle Bin and undo, moving a folder to another drive, forecasts, and the Phase 2 release gate (`[gate]`: a test drive with known junk, duplicates and fake app folders; exact findings, nothing changed by dry runs, undo restores every file) |
 | UI unit tests (Vitest) | `cd app; npm test` | Formatting, colours, API client, chart layout |
 | End-to-end (Playwright) | `cd app; npx playwright test` | A real engine and the real UI in Microsoft Edge: scans generated folders with known sizes, goes through every view, recycles a suggestion and undoes it |
 
@@ -436,9 +436,11 @@ Releases are built by GitHub Actions ([`release.yml`](.github/workflows/release.
 2. Commit and merge to `main`.
 3. Tag and push:
    ```powershell
-   git tag v1.2.0
-   git push origin v1.2.0
+   git tag v1.2.1
+   git push origin v1.2.1
    ```
+
+The workflow first checks that the tag matches the version in all five files, and stops if any of them differs.
 
 The workflow builds and tests everything, then publishes a GitHub release with the setup `.exe`, the `.msi` and the standalone `disktree-windows-x64.exe`. Installed copies of DiskTree pick up the new release through their update check.
 
@@ -447,7 +449,7 @@ The workflow builds and tests everything, then publishes a GitHub release with t
 | Phase | Focus | Status |
 |---|---|---|
 | **1** | Desktop app: drive, whole-PC and folder scans, three views, search, snapshots, drive space, administrator mode, installers | ✅ v1.1 |
-| **2** | Storage intelligence: a classifier that labels every file and folder by category and role (your data, app, cache, regenerable, leftover, system); a cleanup advisor built on it; duplicate and stale-file finders; safe actions (Recycle Bin, move a folder to another drive, undo, dry run); growth history, a "drive full" forecast and low-space alerts | In development (v1.2) |
+| **2** | Storage intelligence: a classifier that labels every file and folder by category and role (your data, app, cache, regenerable, leftover, system); a cleanup advisor built on it; duplicate and stale-file finders; safe actions (Recycle Bin, move a folder to another drive, undo, dry run); growth history, a "drive full" forecast and low-space alerts | ✅ v1.2 |
 | **3** | Knowledge graph and AI assistant: ask questions about your storage in plain language | Planned |
 | **4** | Instant scans from the NTFS master file table and USN journal, a desktop widget, Microsoft Store | Planned |
 

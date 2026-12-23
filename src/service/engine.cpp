@@ -805,7 +805,14 @@ json Engine::recycle(const std::vector<RecycleItem>& items, bool dry_run, const 
     uint64_t bytes = 0;
     std::vector<RecycleItem> todo;
     for (const auto& it : items) {
-        std::string problem = intel::protected_reason(it.path, dirs, false, it.keep_folder);
+        // A leftover of an uninstalled program may be recycled even under
+        // Program Files: there is nothing left to uninstall it with. The
+        // stricter "move" rules still keep Windows and known folders safe.
+        bool leftover = false;
+        if (cur)
+            if (auto f = cur->by_path.find(normalise_scan_path(it.path)); f != cur->by_path.end())
+                leftover = cur->cls.label_of(f->second).role == intel::Role::Leftover;
+        std::string problem = intel::protected_reason(it.path, dirs, leftover, it.keep_folder);
         std::error_code ec;
         fs::path p = u8path(it.path);
         if (problem.empty() && !fs::exists(fs::symlink_status(p, ec))) problem = "It no longer exists.";

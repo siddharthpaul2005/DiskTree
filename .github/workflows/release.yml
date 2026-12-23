@@ -15,6 +15,26 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # Refuse a tag that doesn't match the version inside the app, or the
+      # installed app reports the wrong version and offers itself as an update
+      - name: Check the tag matches the app version
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}".TrimStart("v")
+          $found = [ordered]@{
+            "app/package.json"              = (Get-Content app/package.json -Raw | ConvertFrom-Json).version
+            "app/src-tauri/tauri.conf.json" = (Get-Content app/src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+            "app/src-tauri/Cargo.toml"      = [regex]::Match((Get-Content app/src-tauri/Cargo.toml -Raw), '(?m)^version\s*=\s*"([^"]+)"').Groups[1].Value
+            "CMakeLists.txt"                = [regex]::Match((Get-Content CMakeLists.txt -Raw), 'project\(disktree VERSION ([0-9.]+)').Groups[1].Value
+            "vcpkg.json"                    = (Get-Content vcpkg.json -Raw | ConvertFrom-Json).version
+          }
+          $bad = $found.GetEnumerator() | Where-Object { $_.Value -ne $tag }
+          foreach ($f in $found.GetEnumerator()) { Write-Host "$($f.Key): $($f.Value)" }
+          if ($bad) {
+            $bad | ForEach-Object { Write-Host "::error file=$($_.Key)::version is $($_.Value), but the tag is v$tag" }
+            exit 1
+          }
+
       - name: Install vcpkg
         run: |
           git clone https://github.com/microsoft/vcpkg.git C:\vcpkg

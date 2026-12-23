@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.28)
-project(disktree VERSION 1.1.0 LANGUAGES CXX)
+project(disktree VERSION 1.2.1 LANGUAGES CXX)
 
 # Static MSVC runtime only for the static triplet (single shippable .exe).
 # The dev preset uses vcpkg's dynamic x64-windows triplet, whose libraries
