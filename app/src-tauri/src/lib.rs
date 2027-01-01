@@ -646,12 +646,26 @@ fn claude_connected(cfg: &serde_json::Value) -> bool {
     cfg.get("mcpServers").and_then(|m| m.get("disktree")).is_some()
 }
 
+/// True for the Microsoft Store (MSIX) install.
+#[cfg(windows)]
+fn is_store_app() -> bool {
+    use windows_sys::Win32::Foundation::APPMODEL_ERROR_NO_PACKAGE;
+    use windows_sys::Win32::Storage::Packaging::Appx::GetCurrentPackageFullName;
+    let mut len = 0u32;
+    unsafe { GetCurrentPackageFullName(&mut len, std::ptr::null_mut()) != APPMODEL_ERROR_NO_PACKAGE }
+}
+
+#[cfg(not(windows))]
+fn is_store_app() -> bool {
+    false
+}
+
 /// The command an AI app should run. A Microsoft Store (MSIX) install lives
 /// in WindowsApps, where other apps can't start its files directly, so it
 /// uses the package's `disktree.exe` alias instead.
 fn mcp_command() -> Result<String, String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    if exe.to_string_lossy().to_ascii_lowercase().contains("\\windowsapps\\") {
+    if is_store_app() || exe.to_string_lossy().to_ascii_lowercase().contains("\\windowsapps\\") {
         if let Some(local) = std::env::var_os("LOCALAPPDATA") {
             let alias = PathBuf::from(local).join("Microsoft").join("WindowsApps").join("disktree.exe");
             return Ok(alias.display().to_string());
@@ -674,6 +688,11 @@ fn ai_connect_info() -> Result<AiConnect, String> {
 #[tauri::command]
 fn connect_claude_desktop(connect: bool) -> Result<bool, String> {
     let path = claude_desktop_config().ok_or("Claude Desktop doesn't seem to be installed.")?;
+    // Windows lets a Store app change another app's existing settings file, but
+    // keeps a new file private to the Store app, where Claude would never see it
+    if connect && is_store_app() && !path.exists() {
+        return Err("Claude Desktop has no settings file yet. In Claude Desktop open Settings > Developer > Edit Config once, then try again here.".into());
+    }
     let mut cfg = read_json_file(&path)?;
     if !cfg.is_object() {
         return Err(format!("{} isn't a JSON object, so DiskTree left it alone.", path.display()));

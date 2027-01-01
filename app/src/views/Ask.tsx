@@ -5,11 +5,16 @@ import {
   type AiStatus, type CatalogItem, type ChatMessage, type Hardware, type Recommendation, type ToolStep,
 } from "../lib/ai";
 import { formatBytes, formatPct } from "../lib/format";
+import { openExternal } from "../lib/platform";
 import { ConfirmDialog } from "../components/actions";
 import { Empty, LoadError, Loading, PageHead } from "../components/common";
 import { IconSpark, IconTrash } from "../components/Icons";
 import { resetLocalModel } from "../components/AiAssist";
 import { peekPendingQuestion, takePendingQuestion } from "../lib/pendingQuestion";
+
+/** Opens a prefilled report. It holds no question or answer: the person decides what to paste in. */
+const REPORT_ANSWER = "https://github.com/siddharthpaul2005/DiskTree/issues/new?title=" + encodeURIComponent("AI answer problem") +
+  "&body=" + encodeURIComponent("What did you ask?\n\nWhat was wrong or inappropriate in the answer?\n\n(This page is public: leave out private folder names.)");
 
 const SUGGESTED = [
   "Why is my C: drive so full?",
@@ -351,7 +356,8 @@ function Chat({ model, rec }: { model: CatalogItem; rec: Recommendation }) {
           <button type="submit" className="btn primary" disabled={!input.trim()}>Ask</button>
         )}
       </form>
-      <p className="muted ai-note">Answers come from a small model and can be wrong. Sizes and what-breaks checks come from DiskTree itself. Nothing is removed from here.</p>
+      <p className="muted ai-note">Answers come from a small model and can be wrong. Sizes and what-breaks checks come from DiskTree itself. Nothing is removed from here.{" "}
+        <button type="button" className="link" onClick={() => openExternal(REPORT_ANSWER)}>Report a bad answer</button></p>
     </section>
   );
 }

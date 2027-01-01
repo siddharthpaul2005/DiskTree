@@ -22,8 +22,8 @@
   </Properties>
 
   <Dependencies>
-    <!-- Windows 10 1809 or later; the app uses the WebView2 runtime that Windows ships -->
-    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.17763.0" MaxVersionTested="10.0.26100.0" />
+    <!-- Windows 10 1903 or later (older ones hide changes to other apps' settings from them); the app uses the WebView2 runtime that Windows ships -->
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.18362.0" MaxVersionTested="10.0.26100.0" />
   </Dependencies>
 
   <Resources>
