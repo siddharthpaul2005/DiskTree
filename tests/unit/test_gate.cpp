@@ -12,10 +12,12 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include "disktree/core/snapshot.hpp"
 #include "disktree/intel/actions.hpp"
 #include "disktree/intel/classifier.hpp"
 #include "disktree/platform/drives.hpp"
 #include "disktree/service/engine.hpp"
+#include "disktree/service/mcp_server.hpp"
 #include "temp_tree.hpp"
 
 #include <nlohmann/json.hpp>
@@ -340,7 +342,11 @@ TEST_CASE("gate: undo restores everything", "[gate][actions]") {
     json d = find_duplicates(*td.engine);
     REQUIRE(d["count"] == 1);
     std::string copy = td.p("Users/me/Pictures/backup/holiday (copy).jpg");
-    REQUIRE(td.engine->recycle({{copy, false}}, false, "Removed 1 duplicate copy")["started"] == true);
+    // without saying which copy stays, it's "your own file": it needs a confirmation
+    CHECK_THROWS_AS(td.engine->recycle({{copy, false}}, false, ""), BadRequestError);
+    CHECK(fs::exists(copy));
+    std::string original = td.p("Users/me/Pictures/holiday.jpg");
+    REQUIRE(td.engine->recycle({{copy, false, false, original}}, false, "Removed 1 duplicate copy")["started"] == true);
     CHECK(td.run_job()["bytes"] == 2 * MiB);
     CHECK_FALSE(fs::exists(copy));
     CHECK(fs::exists(td.profile / "Pictures/holiday.jpg"));   // the original stays
@@ -382,3 +388,262 @@ TEST_CASE("gate: a moved folder works through its link and undo brings it back",
     CHECK_FALSE(fs::exists(dest / "Edits"));
 }
 #endif
+
+// ── What happens if you remove it ────────────────────────────────
+// The case that broke a real install: a global npm folder (where `claude`
+// and `pnpm` live) looked like an idle project's node_modules and was
+// called safe. It must say what breaks, never be pre-selected, and not be
+// removable without an explicit confirmation.
+
+#ifdef _WIN32
+namespace {
+
+void put_text(const fs::path& p, const std::string& text) {
+    fs::create_directories(p.parent_path());
+    std::ofstream f(p, std::ios::binary | std::ios::trunc);
+    f << text;
+}
+
+void make_global_npm(const fs::path& prefix) {
+    put(prefix / "node_modules/@anthropic-ai/claude-code/cli.js", 2 * MiB, 'S');
+    put_text(prefix / "node_modules/@anthropic-ai/claude-code/package.json", R"({"name":"@anthropic-ai/claude-code"})");
+    put(prefix / "node_modules/pnpm/dist/pnpm.cjs", 1 * MiB, 'T');
+    put_text(prefix / "node_modules/pnpm/package.json", R"({"name":"pnpm"})");
+    put_text(prefix / "claude.cmd", "@ECHO off\r\nnode \"%~dp0\\node_modules\\@anthropic-ai\\claude-code\\cli.js\" %*\r\n");
+    put_text(prefix / "claude.ps1", "& node \"$basedir/node_modules/@anthropic-ai/claude-code/cli.js\" $args\n");
+    put_text(prefix / "pnpm.cmd", "@ECHO off\r\nnode \"%~dp0\\node_modules\\pnpm\\dist\\pnpm.cjs\" %*\r\n");
+    for (auto it = fs::recursive_directory_iterator(prefix); it != fs::recursive_directory_iterator(); ++it)
+        if (it->is_regular_file()) age(it->path(), 200);   // idle for months: looked "safe" before
+}
+
+const json* advice_item(const json& a, const std::string& path) {
+    for (const auto& it : a["items"])
+        if (normalise_scan_path(it["path"].get<std::string>()) == normalise_scan_path(path)) return &it;
+    return nullptr;
+}
+
+} // namespace
+
+TEST_CASE("gate: a global npm folder says which commands break and needs a yes", "[gate][impact]") {
+    TestDrive td;
+    fs::path prefix = td.root / "Dev" / "Caches" / "npm-global";
+    make_global_npm(prefix);
+    td.rescan();
+    const Fingerprint before = fingerprint(td.root);
+    std::string nm = u8(prefix / "node_modules");
+
+    json a = td.engine->advice();
+    const json* it = advice_item(a, nm);
+    REQUIRE(it);
+    CHECK((*it)["risk"] != "safe");                          // never pre-selected
+    const json& im = (*it)["impact"];
+    CHECK(im["severity"] == "breaks");
+    auto cmds = im["commands"].get<std::vector<std::string>>();
+    CHECK(std::find(cmds.begin(), cmds.end(), "claude") != cmds.end());
+    CHECK(std::find(cmds.begin(), cmds.end(), "pnpm") != cmds.end());
+    CHECK(im["headline"].get<std::string>().find("claude") != std::string::npos);
+    CHECK(im["recover"].get<std::string>().find("npm install -g") != std::string::npos);
+    CHECK(im["recover"].get<std::string>().find("@anthropic-ai/claude-code") != std::string::npos);
+
+    // the preview shows it needs a confirmation
+    json plan = td.engine->recycle({{nm, false}}, true, "");
+    CHECK(plan["items"][0]["needs_ack"] == true);
+    CHECK(plan["unconfirmed"] == 1);
+
+    // a bulk request that slips it in among safe items removes nothing at all
+    CHECK_THROWS_AS(td.engine->recycle({{td.p("Users/me/AppData/Local/Temp"), true}, {nm, false}}, false, ""),
+                    BadRequestError);
+    CHECK(fingerprint(td.root) == before);
+
+    // with an explicit yes it goes, and undo brings the commands back
+    REQUIRE(td.engine->recycle({{nm, false, true}}, false, "")["started"] == true);
+    CHECK(td.run_job()["state"] == "done");
+    CHECK_FALSE(fs::exists(prefix / "node_modules"));
+    // Activity keeps what removing it was expected to break
+    json rec = td.engine->list_actions(10)[0];
+    REQUIRE(rec["items"][0].contains("impact"));
+    CHECK(rec["items"][0]["impact"]["severity"] == "breaks");
+    CHECK(rec["items"][0]["impact"]["recover"].get<std::string>().find("npm install -g") != std::string::npos);
+    td.engine->undo_action(rec["id"]);
+    CHECK(td.run_job()["state"] == "done");
+    CHECK(fingerprint(td.root) == before);
+}
+
+TEST_CASE("gate: a folder on PATH breaks its commands", "[gate][impact]") {
+    TestDrive td;
+    fs::path tools = td.root / "Dev" / "tools" / "bin";
+    put(tools / "mytool.exe", 1 * MiB, 'U');
+    put(tools / "helper.cmd", 1 * MiB, 'V');
+    td.env->path_dirs.push_back(u8(tools));
+    td.rescan();
+    json im = td.engine->impact(u8(td.root / "Dev" / "tools"));
+    CHECK(im["severity"] == "breaks");
+    auto cmds = im["commands"].get<std::vector<std::string>>();
+    CHECK(std::find(cmds.begin(), cmds.end(), "mytool") != cmds.end());
+    CHECK(std::find(cmds.begin(), cmds.end(), "helper") != cmds.end());
+    CHECK(im["details"][0].get<std::string>().find("PATH") != std::string::npos);
+}
+
+TEST_CASE("gate: impact tells rebuildable from irreplaceable", "[gate][impact]") {
+    TestDrive td;
+    // a project's packages come back with npm install
+    put_text(td.root / "Dev/web/package.json", "{}");
+    put(td.root / "Dev/web/node_modules/react/index.js", 1 * MiB, 'W');
+    json web = td.engine->impact(u8(td.root / "Dev/web/node_modules"));
+    CHECK(web["severity"] == "slow");
+    CHECK(web["details"].dump().find("npm install") != std::string::npos);
+    CHECK(web["details"].dump().find("lock file") != std::string::npos);   // none: versions may change
+
+    // a venv with a requirements file can be rebuilt; without one it can't be put back exactly
+    put_text(td.root / "Dev/py1/requirements.txt", "requests\n");
+    put_text(td.root / "Dev/py1/.venv/pyvenv.cfg", "home = C:\\Python312\n");
+    put(td.root / "Dev/py1/.venv/Scripts/python.exe", 1 * MiB, 'X');
+    put_text(td.root / "Dev/py2/.venv/pyvenv.cfg", "home = C:\\Python312\n");
+    put(td.root / "Dev/py2/.venv/Scripts/python.exe", 1 * MiB, 'Y');
+    put(td.root / "Dev/py2/.venv/Scripts/jupyter.exe", 1 * MiB, 'Z');
+    CHECK(td.engine->impact(u8(td.root / "Dev/py1/.venv"))["severity"] == "slow");
+    json py2 = td.engine->impact(u8(td.root / "Dev/py2/.venv"));
+    CHECK(py2["severity"] == "breaks");
+    CHECK(py2["details"].dump().find("requirements") != std::string::npos);
+    CHECK(py2["commands"].dump().find("jupyter") != std::string::npos);
+
+    // a duplicate copy inside a package breaks it; a plain copy of a photo doesn't
+    put(td.root / "Dev/web/node_modules/react/logo.png", 2 * MiB, 'P');
+    CHECK(td.engine->impact(u8(td.root / "Dev/web/node_modules/react/logo.png"),
+                            td.p("Users/me/Pictures/holiday.jpg"))["severity"] == "breaks");
+    CHECK(td.engine->impact(td.p("Users/me/Pictures/backup/holiday (copy).jpg"),
+                            td.p("Users/me/Pictures/holiday.jpg"))["severity"] == "none");
+    // your own only copy is never "nothing happens"
+    CHECK(td.engine->impact(td.p("Users/me/Documents/report.pdf"))["severity"] == "breaks");
+    // a cache comes back by itself
+    CHECK(td.engine->impact(u8(td.local / "Temp"))["severity"] == "none");
+}
+#endif
+
+// ── Knowledge graph ──────────────────────────────────────────────
+
+TEST_CASE("graph: apps, projects and folders are connected", "[graph]") {
+    TestDrive td;
+
+    json ov = td.engine->graph_overview();
+    CHECK(ov["counts"]["folders"].get<size_t>() > 0);
+    bool chrome = false;
+    for (const auto& o : ov["owners"])
+        if (o["name"] == "Google Chrome") { chrome = true; CHECK(o["size"] == 5 * MiB); }
+    CHECK(chrome);
+
+    // an installed app is an owner, and owns its folder
+    json foo = td.engine->graph_node("owner:fooapp", 50);
+    CHECK(foo["installed"] == true);
+    bool owns_folder = false;
+    for (const auto& n : foo["out"])
+        if (n["rel"] == "owns" && n["name"] == "FooApp") owns_folder = true;
+    CHECK(owns_folder);
+
+    // build output points back to its project
+    json found = td.engine->graph_search("node_modules", "folder", 10);
+    REQUIRE(found["count"].get<size_t>() >= 1);
+    std::string nm_id = found["nodes"][0]["id"];
+    json nm = td.engine->graph_node(nm_id, 50);
+    bool from_project = false;
+    for (const auto& n : nm["in"])
+        if (n["rel"] == "builds" && n["kind"] == "project" && n["name"] == "idle") {
+            from_project = true;
+            CHECK(n["size"] == 6 * MiB);
+        }
+    CHECK(from_project);
+    bool has_role = false;
+    for (const auto& n : nm["out"]) has_role |= n["rel"] == "has_role" && n["id"] == "role:regenerable";
+    CHECK(has_role);
+
+    // the role totals match the classifier's
+    json cats = td.engine->categories();
+    for (const auto& r : cats["roles"]) {
+        json node = td.engine->graph_node("role:" + r["id"].get<std::string>(), 1);
+        CHECK(node["size"] == r["size"]);
+    }
+    CHECK_THROWS_AS(td.engine->graph_node("owner:nope", 5), NotFoundError);
+}
+
+// ── MCP connector ────────────────────────────────────────────────
+
+TEST_CASE("mcp: an AI app can look but never change anything", "[mcp]") {
+    TestDrive td;
+    const auto before = fingerprint(td.root);
+
+    auto call = [](int id, const std::string& tool, json args = json::object()) {
+        return json{{"jsonrpc", "2.0"}, {"id", id}, {"method", "tools/call"},
+                    {"params", {{"name", tool}, {"arguments", args}}}}.dump();
+    };
+    std::stringstream in, out;
+    in << json{{"jsonrpc", "2.0"}, {"id", 1}, {"method", "initialize"},
+               {"params", {{"protocolVersion", "2025-06-18"}, {"capabilities", json::object()},
+                           {"clientInfo", {{"name", "test"}, {"version", "1"}}}}}}.dump() << "\n";
+    in << R"({"jsonrpc":"2.0","method":"notifications/initialized"})" << "\n";
+    in << R"({"jsonrpc":"2.0","id":2,"method":"tools/list"})" << "\r\n";
+    in << call(3, "overview") << "\n";
+    in << call(4, "cleanup_suggestions", {{"limit", 50}}) << "\n";
+    in << call(5, "what_breaks", {{"path", td.p("Users/me/Documents/report.pdf")}}) << "\n";
+    in << call(6, "apps_and_projects") << "\n";
+    in << call(7, "find", {{"query", "holiday"}}) << "\n";
+    in << call(8, "folder", {{"path", td.p("Users/me")}}) << "\n";
+    in << call(9, "recycle", {{"path", td.p("Documents")}}) << "\n";   // no such tool
+    in << "not json\n";
+    in << call(10, "scan") << "\n";                                    // missing path
+    in << call(11, "scan", {{"path", td.p("Users/me/Pictures")}}) << "\n";
+    in << call(12, "duplicates", {{"min_size_mb", 1}}) << "\n";
+    REQUIRE(run_mcp_server(*td.engine, in, out) == 0);
+
+    std::map<int, json> r;
+    std::string line;
+    int parse_errors = 0;
+    while (std::getline(out, line)) {
+        json j = json::parse(line);
+        if (j["id"].is_null()) { ++parse_errors; continue; }
+        r[j["id"].get<int>()] = j;
+    }
+    CHECK(parse_errors == 1);
+    CHECK(r.size() == 12);   // the notification gets no reply
+    CHECK(r[1]["result"]["protocolVersion"] == "2025-06-18");
+    CHECK(r[1]["result"]["serverInfo"]["name"] == "disktree");
+
+    // Every tool is marked read-only
+    for (const auto& t : r[2]["result"]["tools"]) {
+        CHECK(t["annotations"]["readOnlyHint"] == true);
+        CHECK(t["annotations"]["destructiveHint"] == false);
+    }
+    auto text = [&](int id) { return json::parse(r[id]["result"]["content"][0]["text"].get<std::string>()); };
+    CHECK(text(3)["scan"]["total_size"].get<uint64_t>() > 0);
+
+    // Suggestions carry what happens if they are removed
+    json sug = text(4);
+    REQUIRE(sug["suggestions"].size() > 0);
+    for (const auto& s : sug["suggestions"]) CHECK(s["if_removed"].contains("severity"));
+    CHECK(text(5)["severity"] == "breaks");                       // your own document
+    CHECK(text(6)["apps"].size() >= 1);
+    CHECK(text(7)["matches_by_name"].dump().find("holiday") != std::string::npos);
+    CHECK(text(8)["what_it_is"].contains("role"));
+
+    CHECK(r[9]["error"]["code"] == -32602);                        // unknown tool
+    CHECK(r[10]["result"]["isError"] == true);
+    CHECK(text(11)["state"] == "done");
+    CHECK(text(12)["groups"].size() == 1);                         // holiday.jpg and its copy
+
+    // Nothing on disk changed
+    CHECK(fingerprint(td.root) == before);
+}
+
+TEST_CASE("mcp: tools answer clearly before anything is scanned", "[mcp]") {
+    test::TempTree db;
+    Engine::Options o{db.path() / "empty.db"};
+    o.environment = std::make_shared<Environment>();
+    Engine engine(o);
+    McpServer server(engine);
+    auto res = server.handle({{"jsonrpc", "2.0"}, {"id", 1}, {"method", "tools/call"},
+                              {"params", {{"name", "overview"}}}});
+    REQUIRE(res);
+    CHECK((*res)["result"]["isError"] == true);
+    CHECK((*res)["result"]["content"][0]["text"].get<std::string>().find("scan") != std::string::npos);
+    CHECK_FALSE(server.handle({{"jsonrpc", "2.0"}, {"method", "notifications/initialized"}}));
+    CHECK((*server.handle({{"jsonrpc", "2.0"}, {"id", 2}, {"method", "nope"}}))["error"]["code"] == -32601);
+}

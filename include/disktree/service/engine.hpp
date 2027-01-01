@@ -7,6 +7,7 @@
 #include "disktree/core/snapshot_store.hpp"
 #include "disktree/intel/classifier.hpp"
 #include "disktree/intel/duplicates.hpp"
+#include "disktree/intel/graph.hpp"
 #include "disktree/intel/store.hpp"
 #include "disktree/utils/progress.hpp"
 
@@ -125,7 +126,17 @@ public:
 
     // Actions. With dry_run nothing changes: the response is the plan.
     // Otherwise the action runs as a background job (see action_job()).
-    struct RecycleItem { std::string path; bool keep_folder = false; };
+    // acknowledged: the user saw what breaks and confirmed (required for
+    // items whose impact is "breaks"). duplicate_of: the identical copy
+    // that stays, when the item is a duplicate file.
+    struct RecycleItem {
+        std::string path;
+        bool        keep_folder  = false;
+        bool        acknowledged = false;
+        std::string duplicate_of;
+    };
+    // What happens if `path` is removed (see intel/impact.hpp)
+    nlohmann::json impact(const std::string& path, const std::string& duplicate_of = {}) const;
     nlohmann::json recycle(const std::vector<RecycleItem>& items, bool dry_run,
                            const std::string& title);
     nlohmann::json empty_bin(const std::string& drive_root, bool dry_run);
@@ -141,10 +152,22 @@ public:
     nlohmann::json alerts() const;
     void           record_usage(bool after_scan);
 
+    // ── Knowledge graph (Phase 3) ────────────────────────────────
+    // Summary of the current scan's graph: totals, biggest owners,
+    // projects and folders
+    nlohmann::json graph_overview() const;
+    // Nodes whose name, owner or path contains `query` (case-insensitive),
+    // biggest first; `kind` limits to owner/project/folder/category/role
+    nlohmann::json graph_search(const std::string& query, const std::string& kind,
+                                size_t limit) const;
+    // One node and its neighbours, biggest first. Throws NotFoundError.
+    nlohmann::json graph_node(const std::string& id, size_t limit) const;
+
     nlohmann::json settings() const;
     nlohmann::json update_settings(const nlohmann::json& changes);
 
-private:
+    // The latest finished scan with its labels and graph (read-only;
+    // public so helpers in engine.cpp can take it)
     struct Current {
         // Per-drive results of a whole-PC scan; they own the memory that
         // `result` points into, so they are declared first (destroyed last).
@@ -156,9 +179,12 @@ private:
         // the whole PC); null for a folder scan. Read when the scan ends.
         nlohmann::json                               volume;
         intel::Classification                        cls;
+        intel::Graph                                 graph;
         intel::Environment                           env;
         int64_t                                      finished_at = 0;   // unix seconds
     };
+
+private:
 
     void run_scan(ScanRequest req);
     void auto_snapshot(const Current& cur);

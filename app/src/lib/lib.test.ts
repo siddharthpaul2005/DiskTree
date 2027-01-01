@@ -79,7 +79,7 @@ describe("colors", () => {
   });
   it("shades toward dark and picks readable text", () => {
     expect(shade("#ffffff", 0)).toBe("#ffffff");
-    expect(shade("#ffffff", 2)).not.toBe("#ffffff");
+    expect(shade("#2f7df6", 2)).not.toBe("#2f7df6");
     expect(textOn("#ffffff")).toBe("#0c0b09");
     expect(textOn("#0f172a")).toBe("#f5f5f4");
     expect(rankColor(PALETTE.length)).toBe(PALETTE[0]);

@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useApp } from "../state";
-import type { DuplicateGroup, DuplicatesResponse } from "../lib/types";
+import type { DuplicateGroup, DuplicatesResponse, RecyclePlan } from "../lib/types";
 import { formatBytes, formatCount, formatDate, middleEllipsis } from "../lib/format";
 import { Empty, PageHead, RevealButton, Stat } from "../components/common";
-import { ConfirmDialog, useActionRunner } from "../components/actions";
+import { ConfirmDialog, ImpactBadge, ImpactReview, unackedCount, useActionRunner } from "../components/actions";
 import { IconCopy, IconTrash } from "../components/Icons";
 
 const MIN_SIZES = [
@@ -12,9 +12,17 @@ const MIN_SIZES = [
   { label: "100 MB and up", value: 100 * 1024 ** 2 },
 ];
 
-// The copy to keep by default: the oldest, which is usually the original
+// The copy to keep by default: one that something depends on (removing it
+// would break a program or package), else the oldest, usually the original
 function defaultKeep(g: DuplicateGroup): string {
-  return [...g.files].sort((a, b) => a.modified - b.modified || a.path.length - b.path.length)[0].path;
+  const breaks = (f: DuplicateGroup["files"][number]) => (f.impact?.severity === "breaks" ? 0 : 1);
+  return [...g.files].sort((a, b) =>
+    breaks(a) - breaks(b) || a.modified - b.modified || a.path.length - b.path.length)[0].path;
+}
+
+// Would removing every copy but `keep` break something?
+function groupBreaks(g: DuplicateGroup, keep: string | undefined): boolean {
+  return g.files.some((f) => f.path !== keep && f.impact?.severity === "breaks");
 }
 
 export function DuplicatesView() {
@@ -23,7 +31,8 @@ export function DuplicatesView() {
   const [minSize, setMinSize] = useState(MIN_SIZES[0].value);
   const [keep, setKeep] = useState<Record<string, string>>({});
   const [included, setIncluded] = useState<Set<string>>(new Set());
-  const [confirm, setConfirm] = useState(false);
+  const [plan, setPlan] = useState<RecyclePlan | null>(null);
+  const [acked, setAcked] = useState<Set<string>>(new Set());
   const timer = useRef<number | undefined>(undefined);
   const { run, ui } = useActionRunner();
 
@@ -49,7 +58,8 @@ export function DuplicatesView() {
       }
       return next;
     });
-    setIncluded(new Set(dup.groups.map((g) => g.hash)));
+    // Groups where removing a copy breaks something wait for you
+    setIncluded(new Set(dup.groups.filter((g) => !groupBreaks(g, defaultKeep(g))).map((g) => g.hash)));
   }, [dup]);
 
   const start = async () => {
@@ -58,18 +68,25 @@ export function DuplicatesView() {
   };
 
   const toRemove = useMemo(() => {
-    const out: { path: string; size: number }[] = [];
+    const out: { path: string; size: number; keep: string }[] = [];
     for (const g of dup?.groups ?? []) {
       if (!included.has(g.hash)) continue;
-      for (const f of g.files) if (f.path !== keep[g.hash]) out.push({ path: f.path, size: g.size });
+      for (const f of g.files) if (f.path !== keep[g.hash]) out.push({ path: f.path, size: g.size, keep: keep[g.hash] });
     }
     return out;
   }, [dup, included, keep]);
   const removeBytes = toRemove.reduce((s, f) => s + f.size, 0);
 
+  const preview = async () => {
+    try {
+      setAcked(new Set());
+      setPlan(await api.recycle(toRemove.map((f) => ({ path: f.path, duplicate_of: f.keep })), true));
+    } catch (e: any) { notify(e.message, true); }
+  };
+
   const doRemove = async () => {
-    setConfirm(false);
-    const items = toRemove.map((f) => ({ path: f.path }));
+    setPlan(null);
+    const items = toRemove.map((f) => ({ path: f.path, duplicate_of: f.keep, acknowledged: acked.has(f.path) }));
     const job = await run("Moving copies to the Recycle Bin", () =>
       api.recycle(items, false, `Removed ${items.length} duplicate ${items.length === 1 ? "copy" : "copies"}`));
     if (job?.result && job.result.state !== "failed")
@@ -84,7 +101,7 @@ export function DuplicatesView() {
     <>
       <PageHead
         title="Duplicate files"
-        sub="Files with exactly the same content, found by comparing what's inside them, not just names. Only your own files are checked: apps and Windows keep identical copies on purpose."
+        sub="Find files you have more than one copy of. Only your own files are checked."
       />
       <div className="page">
         <section className="glass card">
@@ -134,6 +151,7 @@ export function DuplicatesView() {
                       })} />
                       <span><b>{g.files[0].name}</b> · {g.files.length} copies of {formatBytes(g.size)}</span>
                     </label>
+                    {groupBreaks(g, keep[g.hash]) && <ImpactBadge severity="breaks" />}
                     <span className="group-size">{formatBytes(g.wasted)} wasted</span>
                   </div>
                   {g.files.map((f) => (
@@ -144,6 +162,8 @@ export function DuplicatesView() {
                         <span className="selectable" title={f.path}>{middleEllipsis(f.path, 90)}</span>
                       </label>
                       <span className="muted">{keep[g.hash] === f.path ? "Keep" : "Remove"} · {formatDate(f.modified)}</span>
+                      {keep[g.hash] !== f.path && f.impact?.severity === "breaks" &&
+                        <span className="impact-text bad" title={f.impact.details.join(" ")}>{f.impact.headline}</span>}
                       <RevealButton onReveal={() => reveal(f.path)} />
                     </div>
                   ))}
@@ -157,23 +177,26 @@ export function DuplicatesView() {
       {dup?.state === "done" && dup.count > 0 && (
         <div className="action-bar glass" role="region" aria-label="Selected copies">
           <span className="grow"><b>{formatCount(toRemove.length)}</b> copies · <b>{formatBytes(removeBytes)}</b>. One copy of each file is always kept.</span>
-          <button className="btn primary" disabled={!toRemove.length} onClick={() => setConfirm(true)}>
+          <button className="btn primary" disabled={!toRemove.length} onClick={preview}>
             <IconTrash /> Remove copies…
           </button>
         </div>
       )}
 
-      {confirm && (
+      {plan && (
         <ConfirmDialog
           title="Remove the extra copies?"
-          confirmLabel={`Move ${formatBytes(removeBytes)} to the Recycle Bin`}
+          confirmLabel={unackedCount(plan, acked) ? `Tick ${formatCount(unackedCount(plan, acked))} more to continue` : `Move ${formatBytes(removeBytes)} to the Recycle Bin`}
+          confirmDisabled={plan.count === 0 || unackedCount(plan, acked) > 0}
           onConfirm={doRemove}
-          onCancel={() => setConfirm(false)}
+          onCancel={() => setPlan(null)}
         >
           <p className="muted">
             {formatCount(toRemove.length)} copies go to the Recycle Bin. The copy marked "Keep" in each set stays where
             it is. You can undo this in Activity.
           </p>
+          <ImpactReview plan={plan} acked={acked}
+            onAck={(path, on) => setAcked((prev) => { const n = new Set(prev); if (on) n.add(path); else n.delete(path); return n; })} />
         </ConfirmDialog>
       )}
       {ui}

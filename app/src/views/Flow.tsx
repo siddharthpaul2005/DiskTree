@@ -2,11 +2,11 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useApp } from "../state";
 import { WHOLE_PC, type NodeResponse } from "../lib/types";
 import { formatBytes, formatCount, formatPct, middleEllipsis } from "../lib/format";
-import { textOn } from "../lib/colors";
 import { itemKey, layoutPartition, nodeColor, type PNode } from "../lib/tree";
 import { LoadError, Loading, PageHead, Tooltip, type TipContent } from "../components/common";
 import { Breadcrumb } from "../components/Breadcrumb";
-import { IconReveal, IconSunburst, IconUp } from "../components/Icons";
+import { IconAtlas, IconReveal, IconSunburst, IconUp } from "../components/Icons";
+import { openAtlas } from "./Atlas";
 
 const LEVELS = 4; // columns after the current folder
 
@@ -43,10 +43,11 @@ export function FlowView() {
     <>
       <PageHead
         title="Path flow"
-        sub="Read left to right: each column splits the folder before it into what it contains. Taller blocks are bigger. Follow the tallest blocks to find where the space really sits."
+        sub="Taller blocks take more space. Follow them from left to right."
         actions={<>
           <button className="btn" disabled={atRoot} onClick={up}><IconUp /> Up one level</button>
           <button className="btn" onClick={() => go("explore")}><IconSunburst /> Explore</button>
+          <button className="btn" onClick={() => openAtlas(go, "flow", data ? { kind: "folder", path: data.path } : undefined)}><IconAtlas /> Atlas</button>
         </>}
       />
       <div className="page">
@@ -131,11 +132,14 @@ function Icicle({ data, onOpen, onUp }: { data: NodeResponse; onOpen: (p: string
             const w = colW - 3;
             const h = n.x1 - n.x0;
             const k = itemKey(n.data) + n.depth;
-            const showName = h >= 17;
-            const showSize = h >= 34;
+            // Labels only where they fit inside the block, with room to spare
+            const showName = h >= 22;
+            const showSize = h >= 44;
             const cls = "icicle-cell" + (n.data.type !== "dir" ? " file" : "") +
               (hot ? (n === hot ? " hot" : related(n) ? " hot-path" : "") : "");
-            const fill = n.depth === 0 ? "#e7e5e4" : nodeColor(n);
+            // Dark blocks tinted with their colour and a solid colour edge:
+            // readable light text everywhere, and tiny items stay quiet
+            const color = n.depth === 0 ? "#8a9bb0" : nodeColor(n);
             const maxChars = Math.floor((w - 16) / 7);
             return (
               <g
@@ -145,14 +149,16 @@ function Icicle({ data, onOpen, onUp }: { data: NodeResponse; onOpen: (p: string
                 onMouseMove={(e) => setTip({ tip: tipFor(n), x: e.clientX, y: e.clientY })}
                 onClick={() => { if (n.depth === 0) onUp(); else if (n.data.type === "dir") onOpen(n.data.path); }}
               >
-                <rect x={x} y={y} width={w} height={Math.max(0.5, h - 1)} rx={0} fill={fill} />
+                <rect className="icicle-fill" x={x} y={y} width={w} height={Math.max(0.5, h - 1)} rx={0}
+                  style={{ fill: color, fillOpacity: n.depth === 0 ? 0.08 : 0.2 }} />
+                {h >= 3 && <rect className="icicle-edge" x={x} y={y} width={3} height={Math.max(0.5, h - 1)} style={{ fill: color }} />}
                 {showName && (
-                  <text style={{ fill: textOn(fill) }} x={x + 9} y={y + (showSize ? 18 : h / 2 + 4)}>
+                  <text x={x + 12} y={y + (showSize ? 19 : h / 2 + 4)}>
                     {middleEllipsis(n.data.name || n.data.path, maxChars)}
                   </text>
                 )}
                 {showSize && (
-                  <text className="size" style={{ fill: textOn(fill), opacity: 0.78 }} x={x + 9} y={y + 34}>
+                  <text className="size" x={x + 12} y={y + 35}>
                     {formatBytes(n.data.size)} · {formatPct(data.size ? n.data.size / data.size : 0)}
                   </text>
                 )}

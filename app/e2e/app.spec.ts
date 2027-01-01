@@ -13,6 +13,12 @@ async function scanFixture(page: Page, path = fixture) {
   await expect(page.getByRole("heading", { name: /^Overview of / })).toBeVisible({ timeout: 30_000 });
 }
 
+/** Opens a page listed under "More tools". */
+async function openTool(page: Page, name: string) {
+  await page.getByRole("button", { name: "More tools" }).click();
+  await page.getByRole("button", { name }).first().click();
+}
+
 test.describe.configure({ mode: "serial" });
 
 test("home lists drives and connects to the engine", async ({ page }) => {
@@ -49,11 +55,11 @@ test("scanning a folder shows the ranked overview", async ({ page }) => {
   await expect(page.getByText("holiday-2025.mp4", { exact: true })).toBeVisible();
   await expect(page.getByText("Videos", { exact: true }).last()).toBeVisible(); // file type category
   // A folder scan shows its drive's space: the folder, the rest, and what's free
-  const space = page.locator("section").filter({ has: page.getByRole("heading", { name: "Drive space" }) });
+  const space = page.locator("section").filter({ has: page.getByRole("heading", { name: /in total/ }) });
   await expect(space).toContainText("This folder");
   await expect(space).toContainText("Rest of the drive");
   await expect(space).toContainText("Free");
-  await expect(page.locator(".foot-free")).toContainText("free");
+  await expect(page.locator(".foot-meta")).toContainText("free");
   await expect(page.locator(".stat").filter({ hasText: "Space left" })).toContainText("free of");
 });
 
@@ -81,7 +87,7 @@ test("explore drills into folders and stays in sync", async ({ page }) => {
 
 test("path flow draws columns and re-roots on click", async ({ page }) => {
   await scanFixture(page);
-  await page.getByRole("button", { name: "Path flow" }).first().click();
+  await openTool(page, "Path flow");
   await expect(page.getByRole("heading", { name: "Path flow" })).toBeVisible();
   const cells = page.locator(".icicle-cell");
   await expect(cells.first()).toBeVisible();
@@ -102,7 +108,7 @@ test("search finds files and folders by name", async ({ page }) => {
 
 test("snapshots save, compare and delete", async ({ page }) => {
   await scanFixture(page);
-  await page.getByRole("button", { name: "Snapshots" }).click();
+  await openTool(page, "Snapshots");
   await page.getByLabel("Snapshot label").fill("E2E baseline");
   await page.getByRole("button", { name: "Save snapshot" }).click();
   const row = page.locator(".snap-row", { hasText: "E2E baseline" });
@@ -132,6 +138,58 @@ test("overview classifies space and points to cleanup", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "What it is" })).toBeVisible();
   await expect(page.locator(".role-grid")).toContainText("Rebuildable");
   await expect(page.locator(".banner.cta")).toContainText("You can free");
+});
+
+test("the knowledge graph connects a project to its build output", async ({ page }) => {
+  await scanFixture(page, cleanup);
+  await openTool(page, "Knowledge graph");
+  await expect(page.getByRole("heading", { name: "Knowledge graph" })).toBeVisible();
+  await page.getByRole("tab", { name: /Projects/ }).click();
+  await page.locator(".graph-row", { hasText: "web-app" }).click();
+  const detail = page.locator(".graph-detail");
+  await expect(detail.locator(".graph-title")).toHaveText("web-app");
+  await expect(detail).toContainText("Build output it makes");
+  // Following the link opens the folder, with what removing it would do
+  await detail.locator(".graph-link", { hasText: "node_modules" }).click();
+  await expect(detail.locator(".graph-title")).toHaveText("node_modules");
+  await expect(detail).toContainText("If you remove it");
+  await expect(detail.locator(".graph-trail")).toContainText("web-app");
+});
+
+test("the Atlas flies between items, goes back and up, and plans a removal without touching anything", async ({ page }) => {
+  const nm = join(cleanup, "web-app", "node_modules");
+  await scanFixture(page, cleanup);
+  await openTool(page, "Knowledge graph");
+  await page.getByRole("tab", { name: /Projects/ }).click();
+  await page.locator(".graph-row", { hasText: "web-app" }).click();
+  await page.locator(".graph-detail").getByRole("button", { name: "View in the Atlas" }).click();
+
+  const atlas = page.getByLabel("Atlas", { exact: true });
+  await expect(atlas.locator(".atlas-panel-name")).toHaveText("web-app");
+  // Fly to the project's build output
+  await atlas.locator(".atlas-node", { hasText: "node_modules" }).first().click();
+  await expect(atlas.locator(".atlas-panel-name")).toHaveText("node_modules");
+  await expect(atlas.locator(".atlas-panel")).toContainText("If you remove it");
+  // Up goes to the folder that holds it, Back returns
+  await atlas.getByRole("button", { name: "Up", exact: true }).click();
+  await expect(atlas.locator(".atlas-panel-name")).toHaveText("web-app");
+  await atlas.getByRole("button", { name: "Back" }).click();
+  await expect(atlas.locator(".atlas-panel-name")).toHaveText("node_modules");
+
+  // Planning shows the freed space; nothing changes until it's reviewed
+  await atlas.getByRole("button", { name: "Add to the removal plan" }).click();
+  const tray = page.getByRole("region", { name: "Removal plan" });
+  await expect(tray).toContainText("node_modules");
+  await expect(tray).toContainText("freed");
+  expect(existsSync(nm)).toBe(true);
+  await tray.getByRole("button", { name: "Review and remove…" }).click();
+  await expect(page.getByRole("dialog", { name: "Move to the Recycle Bin?" })).toBeVisible();
+  await page.getByRole("dialog").getByRole("button", { name: "Cancel" }).click();
+  expect(existsSync(nm)).toBe(true);
+
+  // Esc leaves the Atlas
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("heading", { name: "Knowledge graph" })).toBeVisible();
 });
 
 test("clean up recycles a suggestion and activity undoes it", async ({ page }) => {
@@ -175,8 +233,62 @@ test("duplicates finds identical files by content", async ({ page }) => {
 
 test("trends shows each drive", async ({ page }) => {
   await page.goto("");
-  await page.getByRole("button", { name: "Trends" }).click();
+  await openTool(page, "Trends");
   await expect(page.getByRole("heading", { name: "Trends" })).toBeVisible();
   await expect(page.locator("section[aria-label^='Drive ']").first()).toBeVisible();
   await expect(page.getByRole("heading", { name: "Tracking" })).toBeVisible();
+});
+
+test("connect your AI shows how to add the read-only connector", async ({ page }) => {
+  await page.goto("");
+  await openTool(page, "Connect your AI");
+  await expect(page.getByRole("heading", { name: "Connect your AI" })).toBeVisible();
+  await expect(page.locator(".copy-block").first()).toContainText("claude mcp add disktree");
+  await expect(page.locator(".copy-block").filter({ hasText: '"args": [' })).toHaveCount(1);
+  await expect(page.locator(".copy-block").filter({ hasText: "claude plugin install disktree@disktree" })).toHaveCount(1);
+  await expect(page.getByText("It can't remove, move or change any file", { exact: false })).toBeVisible();
+});
+
+test("ask disktree explains the built-in AI needs the desktop app", async ({ page }) => {
+  await page.goto("");
+  await page.getByRole("button", { name: "Ask DiskTree" }).click();
+  await expect(page.getByRole("heading", { name: "Ask DiskTree" })).toBeVisible();
+  await expect(page.getByText("Works in the DiskTree app")).toBeVisible();
+  await page.getByRole("button", { name: "connect an AI app you already have" }).click();
+  await expect(page.getByRole("heading", { name: "Connect your AI" })).toBeVisible();
+});
+
+test("disk health shows each disk with a verdict", async ({ page }) => {
+  await page.goto("");
+  await openTool(page, "Disk health");
+  await expect(page.getByRole("heading", { name: "Disk health" })).toBeVisible();
+  await expect(page.locator(".health-card").first()).toBeVisible({ timeout: 15000 });
+  await expect(page.locator(".health-card .badge").first()).toHaveText(/Good|Keep an eye on it|Back up now|Unknown/);
+});
+
+test("widgets page explains widgets need the desktop app", async ({ page }) => {
+  await page.goto("");
+  await openTool(page, "Widgets");
+  await expect(page.getByRole("heading", { name: "Widgets" })).toBeVisible();
+  await expect(page.getByText("Desktop widgets need the desktop app.")).toBeVisible();
+});
+
+test("every menu item is reachable in a small window, and Home hands a question to Ask DiskTree", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 620 });
+  await page.goto("");
+  await page.getByRole("button", { name: "More tools" }).click();
+  // The last menu item can be scrolled into view and opened
+  const connect = page.locator(".nav-item", { hasText: "Connect your AI" });
+  await connect.scrollIntoViewIfNeeded();
+  await expect(connect).toBeInViewport();
+  // Ask DiskTree stays pinned at the top
+  await expect(page.locator(".ask-btn")).toBeInViewport();
+  await page.getByLabel("Ask DiskTree a question").fill("What can I clean safely?");
+  await page.getByRole("button", { name: "Ask", exact: true }).click();
+  await expect(page.locator(".page-title")).toHaveText("Ask DiskTree");
+  await expect(page.locator(".banner")).toContainText("What can I clean safely?");
+  // Ctrl+K opens it from any page
+  await page.locator(".nav-item", { hasText: "Home" }).click();
+  await page.keyboard.press("Control+k");
+  await expect(page.locator(".page-title")).toHaveText("Ask DiskTree");
 });

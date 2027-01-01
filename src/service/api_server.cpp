@@ -3,6 +3,10 @@
 #include <httplib.h>
 
 #include "disktree/service/api_server.hpp"
+#include "disktree/service/mcp_server.hpp"
+#include "disktree/platform/hardware.hpp"
+#include "disktree/core/scanner.hpp"
+#include "disktree/utils/progress.hpp"
 
 #ifdef _WIN32
 #include <windows.h>
@@ -17,6 +21,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <filesystem>
+#include <mutex>
 #include <thread>
 
 using json = nlohmann::json;
@@ -266,6 +271,76 @@ int run_api_server(Engine& engine, const ServerOptions& opts) {
         send_json(res, engine.classify(req.get_param_value("path")));
     }));
     srv.Get("/api/advice", guarded([&](auto&, auto& res) { send_json(res, engine.advice()); }));
+    srv.Get("/api/impact", guarded([&](const httplib::Request& req, httplib::Response& res) {
+        send_json(res, engine.impact(req.get_param_value("path"), req.get_param_value("duplicate_of")));
+    }));
+    srv.Get("/api/graph", guarded([&](auto&, auto& res) { send_json(res, engine.graph_overview()); }));
+    srv.Get("/api/graph/search", guarded([&](const httplib::Request& req, httplib::Response& res) {
+        send_json(res, engine.graph_search(req.get_param_value("q"), req.get_param_value("kind"),
+                                           param_size(req, "limit", 50)));
+    }));
+    srv.Get("/api/graph/node", guarded([&](const httplib::Request& req, httplib::Response& res) {
+        send_json(res, engine.graph_node(req.get_param_value("id"), param_size(req, "limit", 50)));
+    }));
+
+    // ── Built-in AI ──
+    // What this PC can run, and free space where models would be saved
+    // A folder's size for the folder widget, measured on its own: the app's
+    // current scan is left alone. One at a time, on two threads, so several
+    // widgets can't load the disk.
+    static std::mutex size_mtx;
+    srv.Get("/api/size", guarded([&](const httplib::Request& req, httplib::Response& res) {
+        std::string path = req.get_param_value("path");
+        std::error_code ec;
+        auto p = std::filesystem::u8path(path);
+        if (path.empty() || !std::filesystem::is_directory(p, ec)) {
+            send_error(res, 400, "bad_request", "No such folder: " + path);
+            return;
+        }
+        std::lock_guard<std::mutex> lock(size_mtx);
+        utils::ProgressTracker progress;
+        Scanner scanner(progress);
+        Scanner::Config cfg;
+        cfg.n_threads = 2;
+        auto r = scanner.scan(p, cfg);
+        send_json(res, json{{"path", path}, {"size", r.total_size}, {"allocated", r.total_allocated},
+                            {"files", r.total_files}, {"folders", r.total_dirs},
+                            {"skipped", r.skipped.size()}, {"seconds", r.elapsed_sec}});
+    }));
+
+    srv.Get("/api/health/disks", guarded([&](const httplib::Request&, httplib::Response& res) {
+        send_json(res, json{{"disks", disk_health_json()}});
+    }));
+
+    srv.Get("/api/ai/hardware", guarded([&](const httplib::Request& req, httplib::Response& res) {
+        auto h = platform::detect_hardware();
+        json gpus = json::array();
+        for (const auto& g : h.gpus)
+            gpus.push_back({{"name", g.name}, {"vram", g.vram}, {"integrated", g.integrated}});
+        json j = {{"ram_total", h.ram_total}, {"ram_free", h.ram_free}, {"threads", h.threads},
+                  {"avx2", h.avx2}, {"avx512", h.avx512}, {"arm64", h.arm64},
+                  {"on_battery", h.on_battery}, {"gpus", gpus}, {"disk_free", nullptr}};
+        std::string dir = req.get_param_value("dir");
+        if (!dir.empty()) {
+            std::error_code ec;
+            std::filesystem::path p = std::filesystem::u8path(dir);
+            // The folder may not exist yet: measure the nearest one that does
+            while (!p.empty() && !std::filesystem::exists(p, ec) && p.has_parent_path() && p.parent_path() != p)
+                p = p.parent_path();
+            auto sp = std::filesystem::space(p, ec);
+            if (!ec) j["disk_free"] = sp.available;
+        }
+        send_json(res, j);
+    }));
+    // The in-app assistant asks through the same read-only tools as the MCP
+    // connector, one JSON-RPC message per request
+    // (lives as long as the server, which runs inside this function)
+    McpServer mcp(engine);
+    srv.Post("/api/mcp", guarded([&](const httplib::Request& req, httplib::Response& res) {
+        json msg = body_json(req);
+        auto reply = mcp.handle(msg);
+        send_json(res, reply ? *reply : json::object());
+    }));
 
     srv.Post("/api/duplicates", guarded([&](const httplib::Request& req, httplib::Response& res) {
         engine.start_duplicates(body_json(req).value("min_size", uint64_t(1) << 20));
@@ -285,7 +360,8 @@ int run_api_server(Engine& engine, const ServerOptions& opts) {
         if (b.contains("items") && b["items"].is_array())
             for (const auto& it : b["items"])
                 if (it.is_object() && it.contains("path") && it["path"].is_string())
-                    items.push_back({it["path"].get<std::string>(), it.value("keep_folder", false)});
+                    items.push_back({it["path"].get<std::string>(), it.value("keep_folder", false),
+                                     it.value("acknowledged", false), it.value("duplicate_of", "")});
         bool dry = b.value("dry_run", true);
         send_json(res, engine.recycle(items, dry, b.value("title", "")), dry ? 200 : 202);
     }));

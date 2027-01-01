@@ -1,0 +1,28 @@
+{
+  "manifest_version": "0.3",
+  "name": "disktree",
+  "display_name": "DiskTree",
+  "version": "{{VERSION}}",
+  "description": "See where your disk space goes, what's safe to clean and what removing something would break, from DiskTree's read-only engine.",
+  "long_description": "DiskTree scans your Windows drives and lets Claude answer questions about them: where the space goes, which apps and projects use it, what DiskTree suggests cleaning and what each removal would break, duplicate files, how fast each drive is filling up, and how healthy your disks are. Every tool is read-only: nothing can be removed, moved or changed through this extension. Removing files happens in the DiskTree app, which previews each removal, asks before anything that breaks something, and can undo it. Everything runs on your PC; the extension sends nothing anywhere except what you share in your conversation with Claude.",
+  "author": { "name": "Siddharth Paul", "url": "https://github.com/siddharthpaul2005" },
+  "repository": { "type": "git", "url": "https://github.com/siddharthpaul2005/DiskTree" },
+  "homepage": "https://github.com/siddharthpaul2005/DiskTree",
+  "support": "https://github.com/siddharthpaul2005/DiskTree/issues",
+  "icon": "icon.png",
+  "license": "MIT",
+  "keywords": ["disk", "storage", "cleanup", "windows", "duplicates", "disk health"],
+  "server": {
+    "type": "binary",
+    "entry_point": "server/disktree-engine.exe",
+    "mcp_config": {
+      "command": "${__dirname}/server/disktree-engine.exe",
+      "args": ["mcp"],
+      "env": {}
+    }
+  },
+  "compatibility": {
+    "platforms": ["win32"]
+  },
+  "tools": []
+}

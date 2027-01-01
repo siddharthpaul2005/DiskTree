@@ -81,6 +81,10 @@ jobs:
           npm run sidecar
           npx tauri build
 
+      # Claude Desktop extension: the engine plus its manifest
+      - name: Build the Claude Desktop extension
+        run: powershell -ExecutionPolicy Bypass -File scripts\build-mcpb.ps1 -SkipBuild
+
       # ── Collect artefacts ────────────────────────────────────────
       - name: Package
         run: |
@@ -89,10 +93,17 @@ jobs:
           Copy-Item build\release\disktree.exe dist\disktree-windows-x64.exe
           Copy-Item (Get-ChildItem app\src-tauri\target\release\bundle\nsis\*-setup.exe | Select-Object -First 1).FullName "dist\DiskTree-$version-setup.exe"
           Copy-Item (Get-ChildItem app\src-tauri\target\release\bundle\msi\*.msi | Select-Object -First 1).FullName "dist\DiskTree-$version-x64.msi"
+          Copy-Item "build\mcpb\DiskTree-$version.mcpb" "dist\DiskTree-$version.mcpb"
           Get-ChildItem dist | ForEach-Object {
             $hash = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower()
             Set-Content -Path "$($_.FullName).sha256" -Value $hash -NoNewline
           }
+          # Scoop manifest for this release, with the real hash
+          $scoop = Get-Content packaging\scoop\disktree.json -Raw | ConvertFrom-Json
+          $scoop.version = $version
+          $scoop.architecture.'64bit' | Add-Member -Force -NotePropertyName url -NotePropertyValue "https://github.com/${{ github.repository }}/releases/download/v$version/disktree-windows-x64.exe#/disktree.exe"
+          $scoop.architecture.'64bit' | Add-Member -Force -NotePropertyName hash -NotePropertyValue (Get-Content dist\disktree-windows-x64.exe.sha256 -Raw)
+          $scoop | ConvertTo-Json -Depth 8 | Set-Content dist\disktree.json
           Get-ChildItem dist
 
       - name: Upload to GitHub Release

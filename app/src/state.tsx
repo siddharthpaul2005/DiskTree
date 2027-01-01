@@ -5,7 +5,7 @@ import { restartAsAdmin as shellRestartAsAdmin, takeStartupScan } from "./lib/pl
 
 export type View =
   | "home" | "overview" | "explore" | "flow" | "search" | "snapshots"
-  | "cleanup" | "duplicates" | "trends" | "activity";
+  | "cleanup" | "duplicates" | "trends" | "activity" | "graph" | "connect" | "ask" | "health" | "widgets" | "atlas";
 
 interface AppState {
   api: Api;

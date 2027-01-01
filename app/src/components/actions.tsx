@@ -1,5 +1,5 @@
 import { useCallback, useState, type ReactNode } from "react";
-import type { ActionJob, MovePlan, Risk } from "../lib/types";
+import type { ActionJob, Impact, MovePlan, RecyclePlan, Risk, Severity } from "../lib/types";
 import { formatBytes, formatCount, middleEllipsis } from "../lib/format";
 import { isTauri, pickFolder } from "../lib/platform";
 import { useApp } from "../state";
@@ -10,6 +10,89 @@ const RISK_CLASS: Record<Risk, string> = { safe: "good", review: "warn", careful
 
 export function RiskBadge({ risk }: { risk: Risk }) {
   return <span className={`badge ${RISK_CLASS[risk]}`} title={riskHint(risk)}>{RISK_TEXT[risk]}</span>;
+}
+
+// ── What happens if you remove it ────────────────────────────────
+
+const SEVERITY_TEXT: Record<Severity, string> = { none: "Nothing breaks", slow: "Needs a reinstall or rebuild", breaks: "Breaks something" };
+const SEVERITY_CLASS: Record<Severity, string> = { none: "good", slow: "warn", breaks: "bad" };
+
+export function ImpactBadge({ severity }: { severity: Severity }) {
+  return <span className={`badge ${SEVERITY_CLASS[severity]}`}>{SEVERITY_TEXT[severity]}</span>;
+}
+
+/** "If you remove it: ..." under a suggestion, with the details one click away */
+export function ImpactLine({ impact }: { impact?: Impact }) {
+  const [open, setOpen] = useState(impact?.severity === "breaks");
+  if (!impact) return null;
+  const more = impact.details.some((d) => d !== impact.headline) || !!impact.recover;
+  return (
+    <div className={`impact ${impact.severity}`}>
+      <div className="impact-head">
+        <span className="impact-label">If you remove it:</span>
+        <ImpactBadge severity={impact.severity} />
+        <span className="impact-text">{impact.headline}</span>
+        {more && <button className="btn ghost small" onClick={() => setOpen(!open)}>{open ? "Less" : "What exactly?"}</button>}
+      </div>
+      {open && more && <ImpactDetails impact={impact} />}
+    </div>
+  );
+}
+
+export function ImpactDetails({ impact }: { impact: Impact }) {
+  return (
+    <div className="impact-details">
+      <ul>{impact.details.filter((d) => d !== impact.headline).map((d, i) => <li key={i}>{d}</li>)}</ul>
+      {impact.recover && <div className="impact-recover"><b>To get it back:</b> <span className="selectable">{impact.recover}</span></div>}
+    </div>
+  );
+}
+
+/**
+ * The review in a confirm dialog: counts by severity, and one checkbox per
+ * item that breaks something. Nothing that breaks goes without its own tick.
+ */
+export function ImpactReview({ plan, acked, onAck }: {
+  plan: RecyclePlan;
+  acked: Set<string>;
+  onAck: (path: string, on: boolean) => void;
+}) {
+  const ok = plan.items.filter((i) => i.ok);
+  const breaks = ok.filter((i) => i.impact?.severity === "breaks");
+  const slow = ok.filter((i) => i.impact?.severity === "slow");
+  const none = ok.length - breaks.length - slow.length;
+  return (
+    <div className="impact-review">
+      <div className="impact-counts">
+        {breaks.length > 0 && <span><ImpactBadge severity="breaks" /> {formatCount(breaks.length)}</span>}
+        {slow.length > 0 && <span><ImpactBadge severity="slow" /> {formatCount(slow.length)}</span>}
+        {none > 0 && <span><ImpactBadge severity="none" /> {formatCount(none)}</span>}
+      </div>
+      {breaks.length > 0 && (
+        <>
+          <p className="impact-warn">
+            {breaks.length === 1 ? "This item breaks something" : `These ${formatCount(breaks.length)} items break something`} if
+            you remove {breaks.length === 1 ? "it" : "them"}. Tick each one to confirm you understand.
+          </p>
+          {breaks.map((it) => (
+            <label key={it.path} className={"impact-ack" + (acked.has(it.path) ? " on" : "")}>
+              <input type="checkbox" checked={acked.has(it.path)} onChange={(e) => onAck(it.path, e.target.checked)} />
+              <div>
+                <div className="ellipsis selectable" title={it.path}><b>{middleEllipsis(it.path, 70)}</b> · {formatBytes(it.size)}</div>
+                <div className="impact-text">{it.impact!.headline}</div>
+                <ImpactDetails impact={it.impact!} />
+              </div>
+            </label>
+          ))}
+        </>
+      )}
+    </div>
+  );
+}
+
+/** Items of a plan that break something and still need a tick */
+export function unackedCount(plan: RecyclePlan, acked: Set<string>): number {
+  return plan.items.filter((i) => i.ok && i.impact?.severity === "breaks" && !acked.has(i.path)).length;
 }
 
 export function riskHint(risk: Risk): string {

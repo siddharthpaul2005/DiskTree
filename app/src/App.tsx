@@ -1,15 +1,16 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import type { Api } from "./lib/api";
-import { appVersion, connectEngine, glassMode, notifyDesktop, openExternal, restartEngine } from "./lib/platform";
+import { appVersion, connectEngine, glassMode, isTauri, notifyDesktop, openExternal, restartEngine } from "./lib/platform";
 import type { DriveAlert } from "./lib/types";
 import { checkForUpdate, type UpdateInfo } from "./lib/update";
 import { formatAgo, formatBytes, middleEllipsis } from "./lib/format";
 import { AppProvider, useApp, type View } from "./state";
 import { Loading, Toast } from "./components/common";
 import {
-  IconBroom, IconCamera, IconClose, IconCopy, IconFlow, IconHistory, IconHome, IconOverview, IconSearch, IconShield,
-  IconSunburst, IconTrend, IconWarn,
+  IconBroom, IconCamera, IconChevron, IconClose, IconCopy, IconFlow, IconHistory, IconHome, IconOverview, IconSearch, IconShield,
+  IconAtlas, IconGraph, IconPanels, IconPlug, IconSpark, IconWidget, IconSunburst, IconTrend, IconWarn,
 } from "./components/Icons";
+import { setPendingQuestion } from "./lib/pendingQuestion";
 import { ScanOverlay } from "./components/ScanOverlay";
 import { HomeView } from "./views/Home";
 import { OverviewView } from "./views/Overview";
@@ -21,6 +22,12 @@ import { CleanupView } from "./views/Cleanup";
 import { DuplicatesView } from "./views/Duplicates";
 import { TrendsView } from "./views/Trends";
 import { ActivityView } from "./views/Activity";
+import { GraphView } from "./views/Graph";
+import { AtlasView, openAtlas } from "./views/Atlas";
+import { ConnectView } from "./views/Connect";
+import { AskView } from "./views/Ask";
+import { HealthView } from "./views/Health";
+import { WidgetsView } from "./views/Widgets";
 import logoUrl from "./assets/logo.svg";
 
 type Conn = { state: "connecting" } | { state: "ready"; api: Api } | { state: "failed"; message: string };
@@ -81,26 +88,68 @@ export default function App() {
   );
 }
 
-const NAV: { view: View; title: string; icon: ReactNode; needsScan: boolean; group: string }[] = [
-  { view: "home", title: "Home", icon: <IconHome />, needsScan: false, group: "Start" },
-  { view: "overview", title: "Overview", icon: <IconOverview />, needsScan: true, group: "Results" },
-  { view: "explore", title: "Explore", icon: <IconSunburst />, needsScan: true, group: "Results" },
-  { view: "flow", title: "Path flow", icon: <IconFlow />, needsScan: true, group: "Results" },
-  { view: "search", title: "Search", icon: <IconSearch />, needsScan: true, group: "Results" },
-  { view: "cleanup", title: "Clean up", icon: <IconBroom />, needsScan: true, group: "Free up space" },
-  { view: "duplicates", title: "Duplicates", icon: <IconCopy />, needsScan: true, group: "Free up space" },
-  { view: "trends", title: "Trends", icon: <IconTrend />, needsScan: false, group: "History" },
-  { view: "snapshots", title: "Snapshots", icon: <IconCamera />, needsScan: false, group: "History" },
-  { view: "activity", title: "Activity", icon: <IconHistory />, needsScan: false, group: "History" },
+const NAV: { view: View; title: string; icon: ReactNode; needsScan: boolean; more?: boolean }[] = [
+  { view: "home", title: "Home", icon: <IconHome />, needsScan: false },
+  { view: "overview", title: "Overview", icon: <IconOverview />, needsScan: true },
+  { view: "explore", title: "Explore", icon: <IconSunburst />, needsScan: true },
+  { view: "atlas", title: "Atlas", icon: <IconAtlas />, needsScan: false },
+  { view: "search", title: "Search", icon: <IconSearch />, needsScan: true },
+  { view: "cleanup", title: "Clean up", icon: <IconBroom />, needsScan: true },
+  { view: "duplicates", title: "Duplicates", icon: <IconCopy />, needsScan: true },
+  { view: "activity", title: "Activity", icon: <IconHistory />, needsScan: false },
+  // Everything below is one click away, under "More tools"
+  { view: "health", title: "Disk health", icon: <IconWidget />, needsScan: false, more: true },
+  { view: "trends", title: "Trends", icon: <IconTrend />, needsScan: false, more: true },
+  { view: "snapshots", title: "Snapshots", icon: <IconCamera />, needsScan: false, more: true },
+  { view: "flow", title: "Path flow", icon: <IconFlow />, needsScan: true, more: true },
+  { view: "graph", title: "Knowledge graph", icon: <IconGraph />, needsScan: false, more: true },
+  { view: "widgets", title: "Widgets", icon: <IconPanels />, needsScan: false, more: true },
+  { view: "connect", title: "Connect your AI", icon: <IconPlug />, needsScan: false, more: true },
 ];
 
 function Shell({ version }: { version: string }) {
   const { view, go, result, status, online, elevated } = useApp();
   const [update, setUpdate] = useState<UpdateInfo | null>(null);
   const [updateDismissed, setUpdateDismissed] = useState(false);
+  const [more, setMore] = useState(false);
+  const [asked, setAsked] = useState(0); // a new question from a widget reopens the Ask page
   const alerts = useLowSpaceAlerts();
   const [alertsDismissed, setAlertsDismissed] = useState("");
   const alertKey = alerts.map((a) => a.drive + a.level).join(",");
+  const [collapsed, setCollapsed] = useState(() => {
+    try { return localStorage.getItem("disktree.sidebar") === "collapsed"; } catch { return false; }
+  });
+  const toggleCollapsed = () => setCollapsed((c) => {
+    try { localStorage.setItem("disktree.sidebar", c ? "open" : "collapsed"); } catch { /* storage off */ }
+    return !c;
+  });
+
+  // The widgets and the tray can open pages here
+  useEffect(() => {
+    if (!isTauri) return;
+    let off: (() => void)[] = [];
+    import("@tauri-apps/api/event").then(async ({ listen }) => {
+      off.push(await listen<string>("go", (e) => go(e.payload as View)));
+      off.push(await listen<string>("ask", (e) => { setPendingQuestion(e.payload); setAsked((n) => n + 1); go("ask"); }));
+    });
+    return () => off.forEach((f) => f());
+  }, [go]);
+
+  // Ctrl+K (or Ctrl+/) asks DiskTree from anywhere
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && (e.key === "k" || e.key === "K" || e.key === "/")) {
+        e.preventDefault();
+        go("ask");
+      } else if ((e.ctrlKey || e.metaKey) && (e.key === "m" || e.key === "M") && view !== "atlas") {
+        // Ctrl+M opens the Atlas (the map) from anywhere
+        e.preventDefault();
+        openAtlas(go, view);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [go, view]);
 
   useEffect(() => {
     if (version) checkForUpdate(version).then(setUpdate);
@@ -112,64 +161,91 @@ function Shell({ version }: { version: string }) {
   }, [result, view, go]);
 
   const running = !!status?.running;
-  let group = "";
+  // Keep the page you're on visible in the menu
+  useEffect(() => { document.querySelector(".nav-item.active")?.scrollIntoView({ block: "nearest" }); }, [view]);
+
+  const inMore = !!NAV.find((n) => n.view === view)?.more;
+  const moreOpen = more || inMore;
+  const navItem = (n: (typeof NAV)[number]) => {
+    const disabled = n.needsScan && !result;
+    return (
+      <button key={n.view} className={"nav-item" + (view === n.view ? " active" : "") + (n.more ? " sub" : "")}
+        onClick={() => (n.view === "atlas" ? openAtlas(go, view) : go(n.view))}
+        disabled={disabled}
+        title={disabled ? `${n.title}: scan a drive or folder first` : collapsed ? n.title : undefined}
+        aria-current={view === n.view ? "page" : undefined}>
+        <span className="nav-icon">{n.icon}</span>
+        <span className="nav-title">{n.title}</span>
+      </button>
+    );
+  };
+
+  // The Atlas takes the whole window
+  if (view === "atlas") {
+    return (
+      <div className="atlas-root">
+        <AtlasView />
+        {running && <ScanOverlay />}
+      </div>
+    );
+  }
 
   return (
-    <div className="app">
-      <aside className="glass sidebar" aria-label="Navigation">
+    <div className={"app" + (collapsed ? " collapsed" : "")}>
+      <aside className="sidebar" aria-label="Navigation">
         <div className="brand">
           <img src={logoUrl} alt="" />
-          <div>
+          <div className="brand-text">
             <div className="brand-name">DiskTree</div>
-            <div className="brand-sub" title={version ? `Version ${version}` : undefined}>Storage intelligence</div>
-          </div>
-        </div>
-        {NAV.map((n) => {
-          const label = n.group !== group ? <div className="nav-label" key={n.group}>{n.group}</div> : null;
-          group = n.group;
-          const disabled = n.needsScan && !result;
-          return [
-            label,
-            <button
-              key={n.view}
-              className={"nav-item" + (view === n.view ? " active" : "")}
-              onClick={() => go(n.view)}
-              disabled={disabled}
-              title={disabled ? "Scan a drive or folder first" : undefined}
-              aria-current={view === n.view ? "page" : undefined}
-            >
-              {n.icon}
-              <span className="nav-title">{n.title}</span>
-            </button>,
-          ];
-        })}
-        <div className="sidebar-foot">
-          {result ? (
-            <div title={result.scan_path}>
-              <div style={{ color: "var(--text-2)" }}>Current scan</div>
-              <div className="ellipsis" style={{ color: "var(--text)", fontWeight: 600 }}>
-                {middleEllipsis(result.scan_path, 26)}
-              </div>
-              <div>{formatAgo(result.finished_at)}</div>
-              {result.volume && (
-                <div className="foot-free" title="Space left on the drive">
-                  {formatBytes(result.volume.free)} free
-                  {result.volume.drives.length === 1 ? ` on ${result.volume.drives[0].replace(/\\$/, "")}` : ""}
-                </div>
-              )}
+            <div className="brand-sub" title={version ? `Version ${version}` : undefined}>
+              {version ? `Version ${version}` : "Storage intelligence"}
             </div>
+          </div>
+          <button className="collapse-btn" onClick={toggleCollapsed}
+            aria-label={collapsed ? "Expand the menu" : "Collapse the menu"} title={collapsed ? "Expand the menu" : "Collapse the menu"}>
+            <IconChevron />
+          </button>
+        </div>
+
+        <button className={"ask-btn" + (view === "ask" ? " active" : "")} onClick={() => go("ask")}
+          title="Ask DiskTree (Ctrl+K)" aria-current={view === "ask" ? "page" : undefined}>
+          <IconSpark />
+          <span className="ask-btn-text">Ask DiskTree</span>
+          <kbd>Ctrl K</kbd>
+        </button>
+
+        <nav className="nav-scroll">
+          {NAV.filter((n) => !n.more).map(navItem)}
+          <button className="nav-item nav-more" onClick={() => setMore((m) => !m)} aria-expanded={moreOpen} disabled={inMore}
+            title={collapsed ? "More tools" : undefined}>
+            <span className="nav-icon"><IconChevron /></span>
+            <span className="nav-title">More tools</span>
+          </button>
+          {moreOpen && NAV.filter((n) => n.more).map(navItem)}
+        </nav>
+
+        <div className="sidebar-foot">
+          {!online ? (
+            <div className="engine-state" role="status" style={{ color: "var(--bad)" }}>
+              <span className="dot bad" /><span className="foot-text">Engine not responding</span>
+            </div>
+          ) : result ? (
+            <button className="foot-scan" onClick={() => go("overview")} title={`${result.scan_path}: open the results`}>
+              <span className="dot ok" />
+              <span className="foot-text">
+                <span className="foot-path ellipsis">{middleEllipsis(result.scan_path, 24)}</span>
+                <span className="foot-meta">
+                  {formatAgo(result.finished_at)}
+                  {result.volume ? ` · ${formatBytes(result.volume.free)} free` : ""}
+                </span>
+              </span>
+            </button>
           ) : (
-            <div>No scan yet</div>
+            <div className="engine-state"><span className="dot" /><span className="foot-text">Nothing scanned yet</span></div>
           )}
           {elevated && (
-            <div className="admin-badge" title="Scans can read folders only administrators can open">
-              <IconShield /> Administrator
-            </div>
-          )}
-          {!online && (
-            <div className="engine-state" role="status" style={{ color: "var(--bad)" }}>
-              <span className="dot bad" />
-              Engine not responding
+            <div className="admin-badge" title="Scans can read folders only administrators can open, and use instant scans">
+              <IconShield /> <span className="foot-text">Administrator</span>
             </div>
           )}
         </div>
@@ -197,16 +273,23 @@ function Shell({ version }: { version: string }) {
             </button>
           </div>
         )}
+        <div className="view" key={view}>
         {view === "home" && <HomeView />}
         {view === "overview" && result && <OverviewView />}
         {view === "explore" && result && <ExploreView />}
         {view === "flow" && result && <FlowView />}
         {view === "search" && result && <SearchView />}
+        {view === "graph" && <GraphView />}
         {view === "snapshots" && <SnapshotsView />}
         {view === "cleanup" && result && <CleanupView />}
         {view === "duplicates" && result && <DuplicatesView />}
         {view === "trends" && <TrendsView />}
         {view === "activity" && <ActivityView />}
+        {view === "connect" && <ConnectView />}
+        {view === "ask" && <AskView key={asked} />}
+        {view === "health" && <HealthView />}
+        {view === "widgets" && <WidgetsView />}
+        </div>
       </main>
 
       {running && <ScanOverlay />}

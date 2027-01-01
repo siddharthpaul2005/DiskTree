@@ -54,7 +54,7 @@ export function SnapshotsView() {
     <>
       <PageHead
         title="Snapshots"
-        sub="A snapshot remembers the size of every file at one moment. Compare the current scan with an older snapshot to see exactly what grew, shrank, appeared or disappeared."
+        sub="Save how things look today, then compare later to see what changed."
       />
       <div className="page">
         <section className="glass card">
@@ -201,7 +201,7 @@ function DiffPanel({ diff, onReveal }: { diff: DiffResponse; onReveal: (p: strin
                 <span className="diverge">
                   <span style={{
                     left: grow ? "50%" : `${50 - w}%`, width: `${Math.max(w, 0.6)}%`,
-                    background: grow ? "#e62429" : "#4ade80",
+                    background: grow ? "#ff8f47" : "#2fc4b0",
                   }} />
                 </span>
                 <span className={"row-size " + (grow ? "up" : "down")}>{formatDelta(r.delta)}</span>

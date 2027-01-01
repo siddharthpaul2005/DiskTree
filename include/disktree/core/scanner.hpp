@@ -42,6 +42,9 @@ public:
         // Optional: set to true from another thread to stop the scan early.
         // The partial result is returned with ScanResult::cancelled = true.
         const std::atomic<bool>* cancel = nullptr;
+        // Scan a whole NTFS drive from its file table when running as
+        // administrator (much faster); falls back to walking the folders
+        bool use_mft = true;
     };
 
     // The names skipped when the user doesn't pass --no-default-excludes

@@ -4,6 +4,7 @@
 #endif
 #include <windows.h>
 #include <io.h>
+#include <fcntl.h>
 #define DT_ISATTY(f) _isatty(_fileno(f))
 #else
 #include <unistd.h>
@@ -13,10 +14,13 @@
 #include "disktree/version.hpp"
 #include "disktree/core/scanner.hpp"
 #include "disktree/core/builder.hpp"
+#include "disktree/core/mft.hpp"
 #include "disktree/core/index.hpp"
 #include "disktree/core/snapshot.hpp"
 #include "disktree/core/snapshot_store.hpp"
 #include "disktree/service/api_server.hpp"
+#include "disktree/service/mcp_server.hpp"
+#include <iostream>
 #include "disktree/utils/humanize.hpp"
 #include "disktree/utils/progress.hpp"
 #include "disktree/export/json_export.hpp"
@@ -382,6 +386,21 @@ static int run_serve(uint16_t port, const std::string& token, uint32_t parent_pi
     return disktree::service::run_api_server(engine, so);
 }
 
+// MCP over stdio: stdout carries only protocol messages, so nothing else
+// may print there. The engine shares the app's database (history,
+// snapshots) but never samples drives or saves snapshots by itself.
+static int run_mcp(const std::string& db) {
+#ifdef _WIN32
+    _setmode(_fileno(stdin), _O_BINARY);
+    _setmode(_fileno(stdout), _O_BINARY);
+#endif
+    std::ios::sync_with_stdio(false);
+    disktree::service::Engine::Options eo;
+    if (!db.empty()) eo.db_path = db;
+    disktree::service::Engine engine(eo);
+    return disktree::service::run_mcp_server(engine, std::cin, std::cout);
+}
+
 static std::string normalise_ext(std::string ext) {
     std::transform(ext.begin(), ext.end(), ext.begin(),
         [](unsigned char c) { return char(std::tolower(c)); });
@@ -391,6 +410,93 @@ static std::string normalise_ext(std::string ext) {
 }
 
 // ── main ─────────────────────────────────────────────────────────
+
+// ── mft-check ──
+// Scans a drive folder by folder and from the NTFS file table, then compares
+// totals and every folder's size down to three levels. The report says
+// whether the instant scan can be trusted on this drive.
+static void collect_dirs(const disktree::DirNode* d, uint32_t max_depth,
+                         std::unordered_map<std::string, std::pair<uint64_t, uint64_t>>& out) {
+    out[d->path] = {d->size, d->file_count};
+    if (d->depth >= max_depth) return;
+    for (const auto* c : d->child_dirs) collect_dirs(c, max_depth, out);
+}
+
+static int run_mft_check(const std::string& root_arg, const std::string& out_path) {
+    using nlohmann::json;
+    std::string root = root_arg;
+    if (root.size() == 2 && root[1] == ':') root += "\\";
+    auto path = std::filesystem::u8path(root);
+    json report = {{"drive", root}, {"version", DISKTREE_VERSION}};
+
+    disktree::utils::ProgressTracker p1, p2;
+    disktree::Scanner::Config cfg;
+    cfg.exclude_patterns = disktree::Scanner::default_excludes();
+
+    std::cerr << "Scanning " << root << " from the NTFS file table...\n";
+    std::string why;
+    auto fast = disktree::ntfs::scan_volume(path, cfg, p2, &why);
+    if (!fast) {
+        report["ok"] = false;
+        report["mft_error"] = why;
+        std::cout << report.dump(2) << std::endl;
+        if (!out_path.empty()) std::ofstream(std::filesystem::u8path(out_path)) << report.dump(2);
+        std::cerr << "The file-table scan isn't possible here: " << why << "\n";
+        return 2;
+    }
+    std::cerr << "Scanning " << root << " folder by folder...\n";
+    cfg.use_mft = false;
+    disktree::Scanner scanner(p1);
+    auto walk = scanner.scan(path, cfg);
+    disktree::Builder{}.build(walk);
+    disktree::Builder{}.build(*fast);
+
+    auto totals = [](const disktree::ScanResult& r) {
+        return json{{"seconds", r.elapsed_sec}, {"files", r.total_files}, {"folders", r.total_dirs},
+                    {"bytes", r.root->size}, {"allocated", r.total_allocated}, {"skipped", r.skipped.size()}};
+    };
+    report["walk"] = totals(walk);
+    report["mft"] = totals(*fast);
+
+    std::unordered_map<std::string, std::pair<uint64_t, uint64_t>> a, b;
+    collect_dirs(walk.root, 3, a);
+    collect_dirs(fast->root, 3, b);
+    json diffs = json::array();
+    size_t only_walk = 0, only_mft = 0, same = 0;
+    for (const auto& [k, v] : a) {
+        auto it = b.find(k);
+        if (it == b.end()) { ++only_walk; if (diffs.size() < 40) diffs.push_back({{"path", k}, {"walk", v.first}, {"mft", nullptr}}); continue; }
+        if (it->second.first == v.first && it->second.second == v.second) { ++same; continue; }
+        diffs.push_back({{"path", k}, {"walk", v.first}, {"mft", it->second.first},
+                         {"walk_files", v.second}, {"mft_files", it->second.second}});
+    }
+    for (const auto& [k, v] : b) if (!a.count(k)) { ++only_mft; if (diffs.size() < 80) diffs.push_back({{"path", k}, {"walk", nullptr}, {"mft", v.first}}); }
+    std::sort(diffs.begin(), diffs.end(), [](const json& x, const json& y) {
+        auto mag = [](const json& j) {
+            int64_t w = j["walk"].is_null() ? 0 : j["walk"].get<int64_t>();
+            int64_t m = j["mft"].is_null() ? 0 : j["mft"].get<int64_t>();
+            return std::llabs(w - m);
+        };
+        return mag(x) > mag(y);
+    });
+    if (diffs.size() > 40) diffs.erase(diffs.begin() + 40, diffs.end());
+    report["folders_compared"] = a.size();
+    report["folders_same"] = same;
+    report["only_in_walk"] = only_walk;
+    report["only_in_mft"] = only_mft;
+    report["biggest_differences"] = diffs;
+    double wb = double(walk.root->size), mb = double(fast->root->size);
+    double diff_pct = wb > 0 ? std::abs(wb - mb) / wb * 100.0 : 0.0;
+    report["bytes_difference_pct"] = diff_pct;
+    report["speedup"] = fast->elapsed_sec > 0 ? walk.elapsed_sec / fast->elapsed_sec : 0.0;
+    report["ok"] = diff_pct < 0.5;
+
+    std::cout << report.dump(2) << std::endl;
+    if (!out_path.empty()) std::ofstream(std::filesystem::u8path(out_path)) << report.dump(2);
+    std::cerr << fmt::format("Folder by folder: {:.1f} s, file table: {:.1f} s. Sizes differ by {:.3f}%.\n",
+                             walk.elapsed_sec, fast->elapsed_sec, diff_pct);
+    return report["ok"].get<bool>() ? 0 : 1;
+}
 
 int main(int argc, char** argv) {
 #ifdef _WIN32
@@ -475,7 +581,38 @@ int main(int argc, char** argv) {
     serve->add_option("--parent-pid", serve_parent, "Exit when this process exits");
     serve->add_option("--db", serve_db, "Snapshot database path");
 
+    // ── `disktree mcp` (for AI apps: Claude Desktop, Claude Code, ...) ──
+    std::string mcp_db;
+    auto* mcp = app.add_subcommand("mcp", "Let an AI app look at your storage (MCP server on stdin/stdout, read-only)");
+    mcp->add_option("--db", mcp_db, "Snapshot database path");
+
+    // ── `disktree health`: every disk's health as JSON (read-only) ──
+    auto* health = app.add_subcommand("health", "Show the health of each physical disk (JSON)");
+
+    // ── `disktree mft-check C:\`: compare the file-table scan with a normal one ──
+    std::string check_root, check_out;
+    auto* mft_check = app.add_subcommand("mft-check",
+        "Scan a whole NTFS drive both ways (file table and folder by folder) and compare. Needs administrator rights. Read-only.");
+    mft_check->add_option("drive", check_root, "Drive root, for example C:\\")->required();
+    mft_check->add_option("--out", check_out, "Also write the report to this JSON file");
+
     CLI11_PARSE(app, argc, argv);
+
+    if (mft_check->parsed()) return run_mft_check(check_root, check_out);
+
+    if (health->parsed()) {
+        std::cout << disktree::service::disk_health_json().dump(2) << std::endl;
+        return 0;
+    }
+
+    if (mcp->parsed()) {
+        try {
+            return run_mcp(mcp_db);
+        } catch (const std::exception& e) {
+            std::fprintf(stderr, "disktree mcp: %s\n", e.what());
+            return 1;
+        }
+    }
 
     if (serve->parsed()) {
         try {

@@ -36,4 +36,9 @@ export const IconTrend = (p: P) => (<svg {...base(p)}><path d="M3 20h18" /><path
 export const IconHistory = (p: P) => (<svg {...base(p)}><path d="M3 12a9 9 0 1 0 3-6.7" /><path d="M3 4v5h5" /><path d="M12 8v4l3 2" /></svg>);
 export const IconUndo = (p: P) => (<svg {...base(p)}><path d="M9 14 4 9l5-5" /><path d="M4 9h11a5 5 0 0 1 0 10h-3" /></svg>);
 export const IconMove = (p: P) => (<svg {...base(p)}><path d="M3 7h7l2 2h9v10H3z" /><path d="M10 14h7M14 11l3 3-3 3" /></svg>);
+export const IconAtlas = (p: P) => (<svg {...base(p)}><circle cx="12" cy="12" r="2.5" /><circle cx="12" cy="12" r="8.5" opacity=".55" /><rect x="10.5" y="1.5" width="3" height="3" /><rect x="19.5" y="10.5" width="3" height="3" /><rect x="3.5" y="16.5" width="3" height="3" /><path d="M12 4.5v5M19.5 12h-5M6 17l4.2-3.4" /></svg>);
+export const IconGraph = (p: P) => (<svg {...base(p)}><rect x="3" y="3" width="6" height="6" /><rect x="15" y="3" width="6" height="6" /><rect x="9" y="15" width="6" height="6" /><path d="M6 9v3h12V9M12 12v3" /></svg>);
+export const IconWidget = (p: P) => (<svg {...base(p)}><path d="M3 12h4l3-8 4 16 3-8h4" /></svg>);
+export const IconPanels = (p: P) => (<svg {...base(p)}><rect x="3" y="3" width="8" height="8" /><rect x="13" y="3" width="8" height="5" /><rect x="13" y="10" width="8" height="11" /><rect x="3" y="13" width="8" height="8" /></svg>);
+export const IconPlug = (p: P) => (<svg {...base(p)}><path d="M9 3v5M15 3v5" /><path d="M6 8h12v3a6 6 0 0 1-12 0z" /><path d="M12 17v4" /></svg>);
 export const IconBell = (p: P) => (<svg {...base(p)}><path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4z" /><path d="M10 21h4" /></svg>);

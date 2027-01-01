@@ -13,12 +13,6 @@ export function ScanOverlay() {
       <div className="glass dialog" style={{ width: "min(640px, calc(100vw - 48px))" }}>
         <div style={{ display: "flex", alignItems: "center", gap: 20 }}>
           <svg className="scan-ring" viewBox="0 0 64 64" aria-hidden>
-            <defs>
-              <linearGradient id="ringGrad" x1="0" y1="0" x2="1" y2="1">
-                <stop offset="0" stopColor="#ffe08a" />
-                <stop offset="1" stopColor="#e62429" />
-              </linearGradient>
-            </defs>
             <circle className="track" cx="32" cy="32" r="26" />
             <circle className="arc" cx="32" cy="32" r="26" />
           </svg>

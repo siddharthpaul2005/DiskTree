@@ -1,8 +1,7 @@
 import type {
   ActionJob, ActionRecord, Advice, CategoriesResponse, Classification, DiffResponse, Drive,
   DriveAlert, DuplicatesResponse, ExtensionStat, FileItem, DirItem, Health, HistoryResponse,
-  MovePlan, NodeResponse, Place, RecyclePlan, ScanStatus, SearchResponse, Settings, Snapshot,
-} from "./types";
+  MovePlan, NodeResponse, Place, RecycleItem, RecyclePlan, ScanStatus, SearchResponse, Settings, Snapshot, GraphDetail, GraphOverview, GraphSearch, Impact, DiskHealth, FolderSize } from "./types";
 
 export class ApiError extends Error {
   constructor(public status: number, public code: string, message: string) {
@@ -87,6 +86,29 @@ export class Api {
   categories() { return this.request<CategoriesResponse>("GET", "/api/categories"); }
   classify(path: string) { return this.request<Classification>("GET", "/api/classify", { path }); }
   advice() { return this.request<Advice>("GET", "/api/advice"); }
+  /** What removing a path would break, and how to get it back. */
+  impact(path: string, duplicateOf = "") {
+    return this.request<Impact>("GET", "/api/impact", duplicateOf ? { path, duplicate_of: duplicateOf } : { path });
+  }
+
+  // ── Knowledge graph ──
+  graph() { return this.request<GraphOverview>("GET", "/api/graph"); }
+  graphSearch(q: string, kind = "", limit = 40) {
+    return this.request<GraphSearch>("GET", "/api/graph/search", { q, kind, limit });
+  }
+  // ── Disk health and widgets ──
+  /** Every physical disk's health (needs no scan). */
+  diskHealth() { return this.request<{ disks: DiskHealth[] }>("GET", "/api/health/disks").then((r) => r.disks); }
+  /** One folder's size, measured on its own without touching the current scan. */
+  folderSize(path: string) { return this.request<FolderSize>("GET", "/api/size", { path }); }
+
+  // ── Built-in AI ──
+  /** What this PC can run; `dir` is where models would be saved, for its free space. */
+  aiHardware(dir = "") { return this.request<import("./ai").Hardware>("GET", "/api/ai/hardware", dir ? { dir } : undefined); }
+  /** One JSON-RPC message to DiskTree's read-only tools (the same ones the MCP connector offers). */
+  mcp(message: unknown) { return this.request<any>("POST", "/api/mcp", undefined, message); }
+
+  graphNode(id: string, limit = 60) { return this.request<GraphDetail>("GET", "/api/graph/node", { id, limit }); }
 
   findDuplicates(minSize = 1024 * 1024) {
     return this.request<DuplicatesResponse>("POST", "/api/duplicates", undefined, { min_size: minSize });
@@ -95,7 +117,8 @@ export class Api {
   duplicates(limit = 300) { return this.request<DuplicatesResponse>("GET", "/api/duplicates", { limit }); }
 
   /** dryRun: only check what would happen */
-  recycle(items: { path: string; keep_folder?: boolean }[], dryRun: boolean, title = "") {
+  /** acknowledged: the user confirmed what breaks. duplicate_of: the copy that stays. */
+  recycle(items: RecycleItem[], dryRun: boolean, title = "") {
     return this.request<RecyclePlan>("POST", "/api/actions/recycle", undefined, { items, dry_run: dryRun, title });
   }
   emptyBin(drive: string, dryRun: boolean) {

@@ -19,6 +19,7 @@ export interface ScanResultInfo {
   total_files: number;
   total_dirs: number;
   elapsed: number;
+  method?: "walk" | "mft"; // "mft": read from the NTFS file table (instant scan)
   skipped: number;
   finished_at: number;
   /** Bytes the files really take on disk (hard links once, compression, cluster rounding) */
@@ -180,6 +181,16 @@ export interface Classification {
   from?: string;
 }
 
+/** What happens if an item is removed (engine: intel/impact.hpp) */
+export type Severity = "none" | "slow" | "breaks";
+export interface Impact {
+  severity: Severity;
+  headline: string;
+  details: string[];
+  commands: string[];
+  recover: string;
+}
+
 export interface Suggestion {
   id: string;
   group: string;
@@ -196,6 +207,7 @@ export interface Suggestion {
   owner: string;
   reason: string;
   keep_folder: boolean;
+  impact: Impact;
 }
 
 export interface AdviceGroup { id: string; title: string; blurb: string; size: number; safe_size: number; count: number }
@@ -214,7 +226,9 @@ export interface DuplicateGroup {
   size: number;
   hash: string;
   wasted: number;
-  files: { path: string; name: string; modified: number }[];
+  /** Removing a copy in this group would break something */
+  breaks?: boolean;
+  files: { path: string; name: string; modified: number; impact?: Impact }[];
 }
 
 export interface DuplicatesResponse {
@@ -226,12 +240,17 @@ export interface DuplicatesResponse {
   wasted: number;
 }
 
+export interface RecycleItem { path: string; keep_folder?: boolean; acknowledged?: boolean; duplicate_of?: string }
+
 export interface RecyclePlan {
   dry_run: boolean;
-  items: { path: string; keep_folder: boolean; size: number; ok: boolean; problem: string }[];
+  items: { path: string; keep_folder: boolean; size: number; ok: boolean; problem: string;
+           impact?: Impact; needs_ack?: boolean }[];
   bytes: number;
   count: number;
   blocked: number;
+  /** Items that break something and weren't confirmed */
+  unconfirmed?: number;
   started?: boolean;
 }
 
@@ -265,7 +284,8 @@ export interface ActionRecord {
   undoable: boolean;
   src?: string;
   dest?: string;
-  items?: { path: string; bytes: number; skipped: number; error: string }[];
+  /** impact: what removing it was expected to do, as shown before it was removed. */
+  items?: { path: string; bytes: number; skipped: number; error: string; impact?: Impact }[];
   undo_errors?: { path: string; error: string }[];
 }
 
@@ -301,3 +321,59 @@ export interface HistoryResponse {
 export interface DriveAlert { drive: string; level: AlertLevel; message: string; free: number; total: number }
 
 export interface Settings { auto_snapshot: boolean; alerts: boolean }
+
+// ── Knowledge graph ──
+export type NodeKind = "owner" | "project" | "folder" | "role" | "category";
+export interface GraphNode {
+  id: string; kind: NodeKind; name: string; size: number; files: number;
+  path?: string; modified?: number; installed?: boolean;
+  role?: RoleId; risk?: Risk; category?: string; rule?: string; owner?: string; reason?: string;
+  /** On a neighbour: how it is connected (owns, builds, inside, has_role, in_category). */
+  rel?: string;
+}
+export interface GraphOverview {
+  scan_path: string; total_size: number;
+  counts: { nodes: number; edges: number; owners: number; projects: number; folders: number };
+  roles: GraphNode[]; categories: GraphNode[];
+  owners: GraphNode[]; projects: GraphNode[]; folders: GraphNode[];
+  stale: boolean;
+}
+export interface GraphDetail extends GraphNode { out: GraphNode[]; out_count: number; in: GraphNode[]; in_count: number }
+export interface GraphSearch { query: string; count: number; nodes: GraphNode[] }
+
+export interface NvmeHealth {
+  temperature_c: number;
+  life_used_pct: number;
+  spare_pct: number;
+  spare_threshold: number;
+  bytes_read: number;
+  bytes_written: number;
+  power_on_hours: number;
+  power_cycles: number;
+  unsafe_shutdowns: number;
+  media_errors: number;
+  critical_warning: boolean;
+}
+
+export interface DiskHealth {
+  number: number;
+  model: string;
+  bus: string;
+  media: string;
+  size: number;
+  status: "healthy" | "warning" | "unhealthy" | "unknown";
+  drives: string[];
+  verdict: "good" | "watch" | "replace" | "unknown";
+  notes: string[];
+  nvme: NvmeHealth | null;
+}
+
+export interface FolderSize {
+  path: string;
+  size: number;
+  allocated: number;
+  files: number;
+  folders: number;
+  skipped: number;
+  seconds: number;
+}

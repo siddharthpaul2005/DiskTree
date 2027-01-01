@@ -1,7 +1,8 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { IconFile, IconFolder, IconReveal, IconStack, IconWarn } from "./Icons";
 import type { TreeItem } from "../lib/types";
+import { Figure } from "./Charts";
 import { categoryOf, FILE_TINT, OTHER_COLOR } from "../lib/colors";
 
 export function PageHead({ title, sub, actions }: { title: ReactNode; sub?: ReactNode; actions?: ReactNode }) {
@@ -20,7 +21,7 @@ export function Stat({ label, value, note, accent }: { label: string; value: Rea
   return (
     <div className="glass stat">
       <div className="stat-label">{label}</div>
-      <div className={"stat-value" + (accent ? " grad" : "")}>{value}</div>
+      <div className={"stat-value" + (accent ? " grad" : "")}>{typeof value === "string" ? <Figure text={value} /> : value}</div>
       {note && <div className="stat-note">{note}</div>}
     </div>
   );
@@ -54,7 +55,7 @@ export function Empty({ icon, title, children }: { icon?: ReactNode; title: stri
 
 /** Icon for a tree item: folder, file (tinted by category), or "smaller items" bucket. */
 export function ItemIcon({ item, color }: { item: Pick<TreeItem, "type"> & { ext?: string }; color?: string }) {
-  if (item.type === "dir") return <IconFolder style={{ color: color ?? "#ffc53d" }} />;
+  if (item.type === "dir") return <IconFolder style={{ color: color ?? "var(--accent)" }} />;
   if (item.type === "other") return <IconStack style={{ color: OTHER_COLOR }} />;
   return <IconFile style={{ color: color ?? (item.ext ? categoryOf(item.ext).color : FILE_TINT) }} />;
 }
@@ -102,4 +103,46 @@ export function Toast({ message, error, onDone }: { message: string; error?: boo
     return () => clearTimeout(t);
   }, [message, error, onDone]);
   return <div className={"toast" + (error ? " error" : "")} role="status">{message}</div>;
+}
+
+const NUM = /^([^0-9]*?)(\d{1,3}(?:,\d{3})*|\d+)(\.\d+)?(.*)$/s;
+
+function reducedMotion(): boolean {
+  try { return window.matchMedia("(prefers-reduced-motion: reduce)").matches; } catch { return true; }
+}
+
+/**
+ * Counts the number in a label like "10.1 MB" or "1,234 files" up from zero
+ * when it first appears or changes. The text it ends on is exactly `text`.
+ */
+export function CountUp({ text, ms = 520 }: { text: string; ms?: number }) {
+  const [shown, setShown] = useState(text);
+  const prev = useRef<string | null>(null);
+  useEffect(() => {
+    const m = NUM.exec(text);
+    if (!m || prev.current === text || reducedMotion()) { prev.current = text; setShown(text); return; }
+    prev.current = text;
+    const [, pre, int, frac = "", post] = m;
+    const commas = int.includes(",");
+    const target = Number(int.replace(/,/g, "") + frac);
+    const digits = frac ? frac.length - 1 : 0;
+    const fmt = (v: number) => {
+      const s = v.toFixed(digits);
+      if (!commas) return s;
+      const [i, f] = s.split(".");
+      return Number(i).toLocaleString("en-US") + (f ? "." + f : "");
+    };
+    const start = performance.now();
+    let raf = 0;
+    const step = (now: number) => {
+      const t = Math.min(1, (now - start) / ms);
+      const e = 1 - Math.pow(1 - t, 3);
+      if (t >= 1) { setShown(text); return; }
+      setShown(pre + fmt(target * e) + post);
+      raf = requestAnimationFrame(step);
+    };
+    raf = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(raf);
+  }, [text, ms]);
+  return <>{shown}</>;
 }

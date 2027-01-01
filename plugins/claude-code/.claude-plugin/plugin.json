@@ -1,0 +1,11 @@
+{
+  "name": "disktree",
+  "displayName": "DiskTree",
+  "version": "1.3.0",
+  "description": "Read-only DiskTree tools for Claude Code: where your space goes, what's safe to clean, what removing something would break, duplicates and disk health. Needs DiskTree for Windows installed.",
+  "author": { "name": "Siddharth Paul", "url": "https://github.com/siddharthpaul2005" },
+  "homepage": "https://github.com/siddharthpaul2005/DiskTree",
+  "repository": "https://github.com/siddharthpaul2005/DiskTree",
+  "license": "MIT",
+  "keywords": ["disk", "storage", "windows", "cleanup", "mcp"]
+}

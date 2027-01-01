@@ -7,7 +7,8 @@ import { childColor, itemKey, layoutPartition, nodeColor, topAncestor, type PNod
 import { LoadError, Loading, PageHead, Tooltip, type TipContent } from "../components/common";
 import { RankedList } from "../components/RankedList";
 import { Breadcrumb } from "../components/Breadcrumb";
-import { IconFlow, IconMove, IconReveal, IconUp } from "../components/Icons";
+import { IconAtlas, IconFlow, IconMove, IconReveal, IconUp } from "../components/Icons";
+import { openAtlas } from "./Atlas";
 import { MoveDialog } from "../components/actions";
 import { ROLE_COLORS } from "../lib/colors";
 
@@ -60,12 +61,13 @@ export function ExploreView() {
     <>
       <PageHead
         title="Explore"
-        sub="The inner ring is this folder's contents; each ring outward goes one level deeper. Arc length is size. Click a folder to step into it, click the centre to go back up."
+        sub="Bigger slices take more space. Click a slice to look inside, or the middle to go back."
         actions={<>
           <button className="btn" disabled={atRoot} onClick={() => data && setFocus(data.breadcrumb[data.breadcrumb.length - 2].path)}>
             <IconUp /> Up one level
           </button>
           <button className="btn" onClick={() => go("flow")}><IconFlow /> Path flow</button>
+          <button className="btn" onClick={() => openAtlas(go, "explore", data ? { kind: "folder", path: data.path } : undefined)}><IconAtlas /> Atlas</button>
         </>}
       />
       <div className="page">
@@ -224,6 +226,8 @@ function Sunburst({ data, hot, onHot, onOpen, onUp, canGoUp, onTip }: SunburstPr
         aria-label={`Sunburst chart of ${data.name || data.path}`}
         onMouseLeave={() => { onHot(null); onTip(null); }}
       >
+        {/* Keyed by the folder shown, so each drill-in unfolds the rings again */}
+        <g key={data.path}>
         {nodes.map((n) => {
           const k = itemKey(n.data);
           const hotCls = hotNode ? (n === hotNode ? " hot" : isHot(n) ? " hot-path" : "") : "";
@@ -236,9 +240,11 @@ function Sunburst({ data, hot, onHot, onOpen, onUp, canGoUp, onTip }: SunburstPr
               onMouseEnter={() => onHot(k)}
               onMouseMove={(e) => onTip({ tip: tipFor(n), x: e.clientX, y: e.clientY })}
               onClick={() => n.data.type === "dir" && onOpen(n.data.path)}
+              style={{ animationDelay: `${Math.min(n.depth, 6) * 45}ms` }}
             />
           );
         })}
+        </g>
         <circle
           className="center-hit"
           r={r0 - 3}

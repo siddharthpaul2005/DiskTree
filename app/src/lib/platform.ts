@@ -92,3 +92,94 @@ export async function notifyDesktop(title: string, body: string): Promise<void> 
     }
   } catch { /* notifications are best effort */ }
 }
+
+// ── Desktop widget ──
+
+/** Opens or closes the drive widget. Resolves whether it is now open. */
+export async function toggleWidget(open?: boolean): Promise<boolean> {
+  if (!isTauri) return false;
+  try { return await invoke<boolean>("toggle_widget", { open: open ?? null }); } catch { return false; }
+}
+
+export type WidgetKind = "drives" | "drive" | "health" | "folder" | "cleanup" | "largest" | "trend" | "ask";
+export interface WidgetSpec { id: string; kind: WidgetKind; path?: string }
+
+/** Every desktop widget (empty outside the desktop app). */
+export async function widgetsList(): Promise<WidgetSpec[]> {
+  if (!isTauri) return [];
+  const { invoke } = await import("@tauri-apps/api/core");
+  return invoke<WidgetSpec[]>("widgets_list");
+}
+
+/** Adds a desktop widget and opens it. */
+export async function widgetAdd(kind: WidgetSpec["kind"], path?: string): Promise<WidgetSpec> {
+  const { invoke } = await import("@tauri-apps/api/core");
+  return invoke<WidgetSpec>("widget_add", { kind, path: path ?? null });
+}
+
+/** Closes a desktop widget and forgets it. */
+export async function widgetRemove(id: string): Promise<void> {
+  if (!isTauri) return;
+  const { invoke } = await import("@tauri-apps/api/core");
+  await invoke("widget_remove", { id });
+}
+
+export async function widgetOpen(): Promise<boolean> {
+  if (!isTauri) return false;
+  try { return await invoke<boolean>("widget_open"); } catch { return false; }
+}
+
+/** Brings the main DiskTree window to the front, optionally on a page or with a question for the AI. */
+export async function showMainWindow(view?: string, question?: string): Promise<void> {
+  if (!isTauri) return;
+  try { await invoke("show_main_window", { view: view ?? null, question: question ?? null }); } catch { /* main window gone */ }
+}
+
+/** Moves the widget while the mouse is held on its title. */
+export async function startWindowDrag(): Promise<void> {
+  if (!isTauri) return;
+  try {
+    const { getCurrentWindow } = await import("@tauri-apps/api/window");
+    await getCurrentWindow().startDragging();
+  } catch { /* not draggable here */ }
+}
+
+// ── Connect your AI (MCP) ──
+
+export interface AiConnectInfo {
+  /** The program an AI app starts, with "mcp" as its argument. */
+  engine: string;
+  claude_desktop: { config: string; connected: boolean } | null;
+}
+
+export async function aiConnectInfo(): Promise<AiConnectInfo | null> {
+  if (!isTauri) return null;
+  try { return await invoke<AiConnectInfo>("ai_connect_info"); } catch { return null; }
+}
+
+/** Adds DiskTree to Claude Desktop's connectors, or removes it. Throws with a readable message. */
+export async function connectClaudeDesktop(connect: boolean): Promise<boolean> {
+  try { return await invoke<boolean>("connect_claude_desktop", { connect }); }
+  catch (e) { throw new Error(String(e)); }
+}
+
+/** Full screen for the main window (Atlas). Returns whether it is now full screen. */
+export async function toggleFullscreen(): Promise<boolean> {
+  if (!isTauri) {
+    if (document.fullscreenElement) { await document.exitFullscreen().catch(() => {}); return false; }
+    await document.documentElement.requestFullscreen().catch(() => {});
+    return !!document.fullscreenElement;
+  }
+  const { getCurrentWindow } = await import("@tauri-apps/api/window");
+  const w = getCurrentWindow();
+  const on = !(await w.isFullscreen());
+  await w.setFullscreen(on);
+  return on;
+}
+
+export async function exitFullscreen(): Promise<void> {
+  if (!isTauri) { if (document.fullscreenElement) await document.exitFullscreen().catch(() => {}); return; }
+  const { getCurrentWindow } = await import("@tauri-apps/api/window");
+  const w = getCurrentWindow();
+  if (await w.isFullscreen()) await w.setFullscreen(false);
+}

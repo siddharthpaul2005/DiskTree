@@ -1,0 +1,16 @@
+{
+  "name": "disktree",
+  "owner": { "name": "Siddharth Paul", "url": "https://github.com/siddharthpaul2005" },
+  "description": "DiskTree's plugin for Claude Code: look at your disk space, cleanup suggestions, disk health and what removing something would break.",
+  "plugins": [
+    {
+      "name": "disktree",
+      "displayName": "DiskTree",
+      "source": "./plugins/claude-code",
+      "description": "Read-only DiskTree tools for Claude Code: where your space goes, what's safe to clean, what removing something would break, duplicates and disk health. Needs DiskTree for Windows installed.",
+      "version": "1.3.0",
+      "category": "productivity",
+      "tags": ["disk", "storage", "windows", "cleanup", "mcp"]
+    }
+  ]
+}

@@ -3,7 +3,7 @@ import { useApp } from "../state";
 import type { Advice, AdviceGroup, RecyclePlan, Suggestion } from "../lib/types";
 import { formatAgo, formatBytes, formatCount, middleEllipsis } from "../lib/format";
 import { Empty, LoadError, Loading, PageHead, RevealButton, Stat } from "../components/common";
-import { ConfirmDialog, RiskBadge, useActionRunner } from "../components/actions";
+import { ConfirmDialog, ImpactLine, ImpactReview, RiskBadge, unackedCount, useActionRunner } from "../components/actions";
 import { IconBroom, IconCopy, IconRefresh, IconShield, IconTrash } from "../components/Icons";
 import { canElevate } from "../lib/platform";
 
@@ -18,6 +18,11 @@ function settingsPageFor(s: Suggestion): SettingsPage | null {
   return "temp-files";
 }
 
+// Pre-selected: safe to remove and nothing breaks
+function preselect(s: Suggestion): boolean {
+  return s.risk === "safe" && s.fix === "recycle" && s.impact?.severity !== "breaks";
+}
+
 export function CleanupView() {
   const { api, result, generation, actionsGen, go, reveal, notify, startScan, elevated, restartAsAdmin } = useApp();
   const [advice, setAdvice] = useState<Advice | null>(null);
@@ -25,6 +30,7 @@ export function CleanupView() {
   const [attempt, setAttempt] = useState(0);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [plan, setPlan] = useState<RecyclePlan | null>(null);
+  const [acked, setAcked] = useState<Set<string>>(new Set());
   const [emptyBin, setEmptyBin] = useState<Suggestion | null>(null);
   const { run, ui } = useActionRunner();
 
@@ -34,8 +40,8 @@ export function CleanupView() {
     api.advice().then((a) => {
       if (!live) return;
       setAdvice(a);
-      // Safe items start selected; everything else waits for you
-      setSelected(new Set(a.items.filter((i) => i.risk === "safe" && i.fix === "recycle").map((i) => i.id)));
+      // Safe items that break nothing start selected; everything else waits for you
+      setSelected(new Set(a.items.filter(preselect).map((i) => i.id)));
     }).catch((e) => live && setError(e?.message ?? String(e)));
     return () => { live = false; };
   }, [api, generation, actionsGen, attempt]);
@@ -61,12 +67,13 @@ export function CleanupView() {
 
   const preview = async () => {
     try {
+      setAcked(new Set());
       setPlan(await api.recycle(chosen.map((i) => ({ path: i.path, keep_folder: i.keep_folder })), true));
     } catch (e: any) { notify(e.message, true); }
   };
 
   const confirm = async () => {
-    const items = chosen.map((i) => ({ path: i.path, keep_folder: i.keep_folder }));
+    const items = chosen.map((i) => ({ path: i.path, keep_folder: i.keep_folder, acknowledged: acked.has(i.path) }));
     setPlan(null);
     const job = await run("Moving to the Recycle Bin", () => api.recycle(items, false));
     const r = job?.result;
@@ -90,7 +97,7 @@ export function CleanupView() {
     <>
       <PageHead
         title="Clean up"
-        sub="Suggestions from this scan, each with its size, how safe it is and why. Removed items go to the Recycle Bin, and you can undo any cleanup in Activity."
+        sub="Pick what to remove. It goes to the Recycle Bin, so you can undo it."
         actions={<button className="btn" onClick={() => startScan(result.scan_path, false).catch((e) => notify(e.message, true))}>
           <IconRefresh /> Rescan
         </button>}
@@ -163,8 +170,8 @@ export function CleanupView() {
       {plan && (
         <ConfirmDialog
           title="Move to the Recycle Bin?"
-          confirmLabel={`Move ${formatBytes(plan.bytes)}`}
-          confirmDisabled={plan.count === 0}
+          confirmLabel={unackedCount(plan, acked) ? `Tick ${formatCount(unackedCount(plan, acked))} more to continue` : `Move ${formatBytes(plan.bytes)}`}
+          confirmDisabled={plan.count === 0 || unackedCount(plan, acked) > 0}
           onConfirm={confirm}
           onCancel={() => setPlan(null)}
         >
@@ -172,6 +179,8 @@ export function CleanupView() {
             {formatCount(plan.count)} {plan.count === 1 ? "item goes" : "items go"} to the Recycle Bin. Files that
             another program has open are skipped. Close your browser and other apps first to free the most.
           </p>
+          <ImpactReview plan={plan} acked={acked}
+            onAck={(path, on) => setAcked((prev) => { const n = new Set(prev); if (on) n.add(path); else n.delete(path); return n; })} />
           <div className="plan-list">
             {plan.items.map((it) => (
               <div key={it.path} className={"plan-item" + (it.ok ? "" : " blocked")}>
@@ -213,7 +222,8 @@ function GroupCard({ group, items, selected, onToggle, onReveal, onEmptyBin, onS
 }) {
   const [open, setOpen] = useState(items.length <= 8);
   const shown = open ? items : items.slice(0, 8);
-  const selectable = items.filter((i) => i.fix === "recycle");
+  // "Select all" never ticks something that breaks: those are picked one by one
+  const selectable = items.filter((i) => i.fix === "recycle" && i.impact?.severity !== "breaks");
   const allOn = selectable.length > 0 && selectable.every((i) => selected.has(i.id));
   const elsewhere = group.id === "elsewhere";
 
@@ -251,6 +261,7 @@ function GroupCard({ group, items, selected, onToggle, onReveal, onEmptyBin, onS
                   {s.reason}
                   {s.modified > 0 && !elsewhere && <span className="muted"> Last changed {formatAgo(s.modified)}.</span>}
                 </div>
+                {s.fix === "recycle" && <ImpactLine impact={s.impact} />}
               </div>
               <div className="sugg-size">{formatBytes(s.size)}</div>
               <div className="sugg-actions">

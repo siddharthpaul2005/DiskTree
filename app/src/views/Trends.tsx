@@ -4,6 +4,7 @@ import type { DiffResponse, DriveHistory, HistoryResponse, Settings } from "../l
 import { formatBytes, formatDate, formatDelta, middleEllipsis } from "../lib/format";
 import { Empty, LoadError, Loading, PageHead, RevealButton } from "../components/common";
 import { IconTrend } from "../components/Icons";
+import { GrowthSummary } from "../components/AiAssist";
 
 const DAY = 86400;
 
@@ -40,7 +41,7 @@ export function TrendsView() {
     <>
       <PageHead
         title="Trends"
-        sub="How your drives fill up over time. While DiskTree is open it notes each drive's free space every hour, and saves one automatic snapshot a day of what you scan."
+        sub="See how quickly your drives are filling up."
       />
       <div className="page">
         {error ? <LoadError message={error} onRetry={() => setAttempt((a) => a + 1)} /> : !hist ? <Loading /> : (
@@ -70,7 +71,7 @@ export function TrendsView() {
               ) : (
                 grew.dirs.filter((x) => x.delta !== 0).slice(0, 12).map((x) => (
                   <div className="mini-row" key={x.path}>
-                    <span className={"swatch"} style={{ background: x.delta > 0 ? "var(--red)" : "var(--gold)" }} />
+                    <span className={"swatch"} style={{ background: x.delta > 0 ? "var(--orange)" : "var(--teal)" }} />
                     <span className="row-name">
                       <span className="primary" title={x.path}>{middleEllipsis(x.path, 80)}</span>
                       <span className="secondary">{formatBytes(Math.max(0, x.before))} → {formatBytes(Math.max(0, x.after))}</span>
@@ -80,6 +81,7 @@ export function TrendsView() {
                   </div>
                 ))
               )}
+              {grew && grew.dirs.some((x) => x.delta !== 0) && <div style={{ marginTop: 12 }}><GrowthSummary diff={{ compared_with: grew.snapshot.created_at, net_delta: grew.net_delta, folders: grew.dirs.filter((x) => x.delta !== 0).slice(0, 15) }} /></div>}
             </section>
 
             {settings && (

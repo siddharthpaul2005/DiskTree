@@ -121,8 +121,9 @@ struct Classification {
 struct Environment {
     platform::KnownDirs                 dirs;
     std::vector<platform::InstalledApp> apps;
+    std::vector<std::string>            path_dirs;   // folders on PATH
 
-    // Reads the real machine: known folders and installed apps
+    // Reads the real machine: known folders, installed apps and PATH
     static Environment detect();
 };
 

@@ -100,7 +100,7 @@ A classifier labels every folder and file twice: by **category** (Videos, Photos
 
 ### Clean up
 
-**Clean up** turns the labels into suggestions, grouped as temporary files and caches, developer junk, old downloads, large old files, leftovers and the Recycle Bin. Each suggestion shows its size, a risk badge (*Safe*, *Check first*, *Careful*) and why it's suggested. Only *Safe* items start selected. Space that only Windows can free, such as restore points or the page file, is listed with a button that opens the right Settings page.
+**Clean up** turns the labels into suggestions, grouped as temporary files and caches, developer junk, old downloads, large old files, leftovers and the Recycle Bin. Each suggestion shows its size, a risk badge (*Safe*, *Check first*, *Careful*), why it's suggested, and **what happens if you remove it**. DiskTree looks at the folder itself to say what stops working and how to get it back, for example "These commands stop working: claude, pnpm" for a global npm folder, "This folder is on your PATH", or "There's no requirements.txt, so its packages can't be reinstalled exactly" for a Python environment. Each item is marked *Nothing breaks*, *Needs a reinstall or rebuild* or *Breaks something*. Only *Safe* items that break nothing start selected, "select all" skips anything that breaks, and before anything that breaks goes to the Recycle Bin you tick it on its own in the confirm dialog. The engine enforces this too: a request that includes an unconfirmed breaking item removes nothing. Duplicate copies get the same check: a copy inside a program or package folder is kept by default. Space that only Windows can free, such as restore points or the page file, is listed with a button that opens the right Settings page.
 
 - Removed items go to the **Recycle Bin**. Before anything happens you see a dry run: exactly what will go and what will be skipped. Files another program has open are skipped and counted.
 - Every cleanup is listed in **Activity** and can be **undone**: items come back from the Recycle Bin to exactly where they were.
@@ -117,6 +117,54 @@ From Explore, **Move to another drive…** copies a folder to another drive, che
 ### Trends and alerts
 
 While DiskTree is open it notes each drive's free space every hour. **Trends** charts used space over time and forecasts when each drive will be full. DiskTree warns you, with a desktop notification, when a drive is nearly full or will be full within two weeks. It also keeps one automatic snapshot a day of what you scan (the 10 newest per folder) and shows **what grew** since the last one. Both can be turned off in Trends.
+
+### Apps & projects
+
+DiskTree connects what it finds: which app owns which folders (Chrome's caches, a game's data, an uninstalled app's leftovers) and which project produced which build output. **Apps & projects** lists them by size, and each one shows its folders, what it's inside and what removing a folder would break.
+
+### Disk health
+
+**Disk health** shows how each physical disk is holding up, with a verdict (good, keep an eye on it, back up now) and the reasons. For NVMe drives it reads the drive's own health log, without administrator rights: rated life left, temperature, spare capacity, data written, power-on time and errors. For other drives it shows what Windows reports. DiskTree only reads this; it never writes to a disk.
+
+### Desktop widgets
+
+Small panels that sit on the desktop, behind your other windows, and stay there when you minimise everything or show the desktop. Add them from the **Widgets** page:
+
+- **All drives:** a bar for every drive, with the space left.
+- **Drive ring:** one drive, large. One per drive.
+- **Space to free:** how much the last scan found to clean up.
+- **Biggest files:** the five biggest files in the last scan.
+- **Filling up:** how fast each drive is filling, and when it will be full.
+- **Watch a folder:** one folder's size and how much it grew since you added it. Add as many as you like.
+- **Disk health:** each disk's verdict, life left, temperature and data written.
+- **Ask DiskTree:** type a question from the desktop.
+
+With widgets open, closing the DiskTree window keeps it in the tray. Use **Quit** there to stop it.
+
+Drag one by its title to move it; DiskTree remembers where you put it and reopens them at the next start.
+
+### Instant scans (administrator)
+
+When DiskTree runs as administrator and scans a whole NTFS drive, it reads the drive's master file table directly instead of listing every folder, which is much faster on big drives. If that isn't possible, or anything in the table looks unexpected, it scans folder by folder as usual. The Overview says which way a scan was made. `disktree mft-check C:\` (in an administrator terminal) scans a drive both ways and compares the results.
+
+### Ask DiskTree (optional AI)
+
+DiskTree is complete without AI, and none is downloaded unless you turn it on. If you do, it first checks this PC (memory, processor, graphics card, free space) and offers only a model that runs well here, on the processor alone if there's no graphics card. Models are open (Qwen3, Apache-2.0), 1.3–5 GB, checked against a fingerprint after download and removable any time. With a model you can:
+
+- **Ask** questions in plain words, like "Why is my C: drive so full?". The AI answers from DiskTree's own numbers, looked up live.
+- **Ask what an unknown folder is**, from its name and contents. It's labelled as a guess and never changes what DiskTree considers safe.
+- **Explain what grew** since the last snapshot, in plain words.
+
+Everything runs on your PC; nothing is sent anywhere. The AI can read DiskTree's results but can't remove, move or change anything.
+
+### Connect your AI
+
+Already use Claude or another AI app? Connect it instead of downloading a model. There are three ways:
+
+- **Claude Desktop extension:** `DiskTree-<version>.mcpb` on the releases page. Double-click it to install; it includes its own copy of the engine.
+- **Claude Code plugin:** `claude plugin marketplace add siddharthpaul2005/DiskTree`, then `claude plugin install disktree@disktree`. Besides the tools, its skill tells Claude to check what removing something would break and never to delete files itself. It uses the installed DiskTree.
+- **Any app with local MCP servers,** set up from the app as below.
+ DiskTree includes a read-only [MCP](https://modelcontextprotocol.io) server (`disktree mcp`) that lets an AI app scan, look up sizes, list what's safe to clean and check what removing something would break. **Connect your AI** adds it to Claude Desktop in one click and shows the command for Claude Code and the settings for other apps. The connector can't remove, move or change any file.
 
 ### Restart as administrator
 
@@ -143,7 +191,8 @@ With administrator rights, DiskTree also measures the drive's file table directl
 ## Privacy and security
 
 - **Nothing changes without you.** Scanning reads only file names, sizes and dates. DiskTree moves or removes files only when you confirm a cleanup, always shows a dry run first, and sends removed items to the Recycle Bin so you can undo it. The duplicate finder reads file contents to compare them, on your PC only. Windows folders, Program Files and your user folders themselves are protected and can't be removed.
-- **Offline.** No telemetry, no accounts. The only network request is the update check, which reads the public [GitHub releases](https://github.com/siddharthpaul2005/DiskTree/releases) list.
+- **Offline.** No telemetry, no accounts. The only network requests are the update check, which reads the public [GitHub releases](https://github.com/siddharthpaul2005/DiskTree/releases) list (Microsoft Store copies skip it), and, only if you turn on the optional AI, downloading the model you chose from [Hugging Face](https://huggingface.co) and its runtime from [llama.cpp's releases](https://github.com/ggml-org/llama.cpp/releases).
+- **AI stays local and read-only.** The built-in model runs as a separate process on `127.0.0.1` and unloads after 10 idle minutes. Neither it nor the AI connector can remove, move or change files.
 - **Local only.** The scanning engine runs as a background process that listens on `127.0.0.1` on a random port, rejects requests without a random per-launch token, refuses browser pages from other origins, and exits when the app closes.
 - **Your data stays put.** Snapshots, the cleanup history and drive-space readings are kept in `%LOCALAPPDATA%\DiskTree\disktree.db` (SQLite) on your PC.
 
@@ -277,6 +326,12 @@ flowchart LR
 | **Platform** | Drives and free space, known folders, administrator detection and the NTFS file-table size. | `src/platform/drives.cpp` |
 | **Engine service** | Runs scans in the background (one drive, the whole PC or a folder), answers queries and owns the snapshot store. | `src/service/engine.cpp` |
 | **API server** | `disktree serve`: the token-protected local HTTP API the app talks to. Stops when its parent process exits. | `src/service/api_server.cpp` |
+| **Knowledge graph** | Turns the classifier's labels into owners, projects and folders linked by *owns*, *builds* and *inside*. Rule-based, no AI. | `src/intel/graph.cpp` |
+| **NTFS file table** | Reads a whole NTFS drive's master file table in one sequential pass (administrator only) and builds the same tree as the scanner; falls back to the scanner on anything unexpected. | `src/core/mft.cpp` |
+| **Disk health** | Windows' storage status plus the NVMe health log, read without writing to the disk, and a verdict with reasons. | `src/platform/disk_health.cpp` |
+| **What breaks** | Reads a folder before it's removed (global npm installs, folders on PATH, programs, Python environments, lock files) and says what stops working and how to get it back. | `src/intel/impact.cpp` |
+| **MCP server** | `disktree mcp`: read-only tools for AI apps over stdio (JSON-RPC). The app's own AI uses the same tools through `/api/mcp`. | `src/service/mcp_server.cpp` |
+| **Local AI** | Hardware check, verified downloads of the model and llama.cpp runtime, and a separate `llama-server` process that unloads when idle. | `src/platform/hardware.cpp`, `app/src-tauri/src/ai.rs`, `app/src/lib/ai.ts` |
 | **Desktop shell** | Starts the engine, passes the port and token to the UI, and provides the tray icon, single-instance handling and *Restart as administrator*. | `app/src-tauri/src/lib.rs` |
 | **UI** | React 19 + TypeScript, charts drawn with `d3-hierarchy` and `d3-shape`. | `app/src/` |
 
@@ -312,6 +367,12 @@ All requests need the `X-DiskTree-Token` header. Responses are JSON.
 | `POST` | `/api/open-settings` | Open a Windows Settings page: `{ page }` |
 | `POST` | `/api/reveal` | Show a path in File Explorer |
 | `POST` | `/api/shutdown` | Stop the engine |
+| `GET` | `/api/impact?path=` | What removing a path would break, and how to get it back |
+| `GET` | `/api/graph`, `/api/graph/search`, `/api/graph/node` | Apps, projects and folders and how they connect |
+| `GET` | `/api/health/disks` | Each physical disk's health and DiskTree's verdict |
+| `GET` | `/api/size?path=` | One folder's size, measured without replacing the current scan (folder widget) |
+| `GET` | `/api/ai/hardware?dir=` | Memory, processor, graphics and free space, for choosing a local model |
+| `POST` | `/api/mcp` | One JSON-RPC message to the read-only AI tools (the same ones `disktree mcp` serves over stdio) |
 
 </details>
 
@@ -422,7 +483,7 @@ The installers are written to `app\src-tauri\target\release\bundle\nsis\` (`.exe
 
 | Suite | Command | Covers |
 |---|---|---|
-| Engine unit tests (Catch2) | `powershell -ExecutionPolicy Bypass -File scripts\build.ps1 -Test` | Scanning, hard links, roll-up, index, snapshots and diff, export, the engine service and API, the classifier and advisor on a simulated PC, duplicates, Recycle Bin and undo, moving a folder to another drive, forecasts, and the Phase 2 release gate (`[gate]`: a test drive with known junk, duplicates and fake app folders; exact findings, nothing changed by dry runs, undo restores every file) |
+| Engine unit tests (Catch2) | `powershell -ExecutionPolicy Bypass -File scripts\build.ps1 -Test` | Scanning, hard links, roll-up, index, snapshots and diff, export, the engine service and API, the classifier and advisor on a simulated PC, duplicates, Recycle Bin and undo, moving a folder to another drive, forecasts, the Phase 2 release gate (`[gate]`: a test drive with known junk, duplicates and fake app folders; exact findings, nothing changed by dry runs, undo restores every file, and what-breaks checks for global npm folders, folders on PATH, Python environments and duplicate copies), and the knowledge graph (`[graph]`) |
 | UI unit tests (Vitest) | `cd app; npm test` | Formatting, colours, API client, chart layout |
 | End-to-end (Playwright) | `cd app; npx playwright test` | A real engine and the real UI in Microsoft Edge: scans generated folders with known sizes, goes through every view, recycles a suggestion and undoes it |
 
@@ -436,8 +497,8 @@ Releases are built by GitHub Actions ([`release.yml`](.github/workflows/release.
 2. Commit and merge to `main`.
 3. Tag and push:
    ```powershell
-   git tag v1.2.1
-   git push origin v1.2.1
+   git tag v1.3.0
+   git push origin v1.3.0
    ```
 
 The workflow first checks that the tag matches the version in all five files, and stops if any of them differs.
@@ -450,8 +511,10 @@ The workflow builds and tests everything, then publishes a GitHub release with t
 |---|---|---|
 | **1** | Desktop app: drive, whole-PC and folder scans, three views, search, snapshots, drive space, administrator mode, installers | ✅ v1.1 |
 | **2** | Storage intelligence: a classifier that labels every file and folder by category and role (your data, app, cache, regenerable, leftover, system); a cleanup advisor built on it; duplicate and stale-file finders; safe actions (Recycle Bin, move a folder to another drive, undo, dry run); growth history, a "drive full" forecast and low-space alerts | ✅ v1.2 |
-| **3** | Knowledge graph and AI assistant: ask questions about your storage in plain language | Planned |
-| **4** | Instant scans from the NTFS master file table and USN journal, a desktop widget, Microsoft Store | Planned |
+| **3** | Knowledge graph (Apps & projects); what-breaks checks before every removal; optional local AI (Ask, folder guesses, growth summaries); a read-only MCP connector for Claude and other AI apps; motion; a desktop drive widget | ✅ v1.3 |
+| **4** | Disk health, custom desktop widgets, instant scans from the NTFS file table, a Claude Code plugin and a Claude Desktop extension | Built for v1.3; the instant scan awaits a check on real drives |
+| **5** | Microsoft Store | Package builds (`scripts/build-msix.ps1`); submission pending |
+| **6** | Live updates from the NTFS change journal (USN), so results stay current without rescanning | Planned |
 
 Linux and macOS are not supported yet: the build presets and parts of the engine are Windows-specific.
 

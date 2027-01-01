@@ -3,9 +3,11 @@
 #include "disktree/intel/actions.hpp"
 #include "disktree/intel/advisor.hpp"
 #include "disktree/intel/history.hpp"
+#include "disktree/intel/impact.hpp"
 #include "disktree/platform/drives.hpp"
 #include "disktree/version.hpp"
 
+#include <map>
 #include <algorithm>
 #include <cctype>
 #include <queue>
@@ -271,6 +273,8 @@ void Engine::run_scan(ScanRequest req) {
             r.scanned_at  = std::chrono::system_clock::now();
             r.elapsed_sec = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
             r.platform    = cur->parts.empty() ? "" : cur->parts.front().platform;
+            r.method      = !cur->parts.empty() && std::all_of(cur->parts.begin(), cur->parts.end(),
+                                [](const ScanResult& x) { return x.method == "mft"; }) ? "mft" : "walk";
         } else {
             cur->result = scanner.scan(u8path(req.path), cfg);
             if (cur->result.cancelled) { finish("cancelled"); return; }
@@ -306,6 +310,7 @@ void Engine::run_scan(ScanRequest req) {
 
         cur->env = environment();
         cur->cls = intel::Classifier(cur->env).run(cur->result);
+        cur->graph = intel::build_graph(cur->result, cur->cls, cur->env);
         cur->finished_at = std::chrono::duration_cast<std::chrono::seconds>(
                                cur->result.scanned_at.time_since_epoch()).count();
 
@@ -352,6 +357,7 @@ json Engine::status() const {
                        {"total_files", r.total_files}, {"total_dirs", r.total_dirs},
                        {"allocated", r.total_allocated}, {"volume", _current->volume},
                        {"elapsed", r.elapsed_sec}, {"skipped", r.skipped.size()},
+                       {"method", r.method},
                        {"finished_at", std::chrono::duration_cast<std::chrono::seconds>(
                                            r.scanned_at.time_since_epoch()).count()}};
     } else {
@@ -556,10 +562,14 @@ json action_json(const intel::ActionRecord& a) {
         } else if (data.contains("items")) {
             json items = json::array();
             for (const auto& it : data["items"])
-                items.push_back({{"path", it.value("path", "")},
-                                 {"bytes", it.value("bytes", uint64_t(0))},
-                                 {"skipped", it.value("skipped", uint64_t(0))},
-                                 {"error", it.value("error", "")}});
+            {
+                json item = {{"path", it.value("path", "")},
+                             {"bytes", it.value("bytes", uint64_t(0))},
+                             {"skipped", it.value("skipped", uint64_t(0))},
+                             {"error", it.value("error", "")}};
+                if (it.contains("impact")) item["impact"] = it["impact"];
+                items.push_back(std::move(item));
+            }
             j["items"] = std::move(items);
         }
         if (data.contains("undo_errors")) j["undo_errors"] = data["undo_errors"];
@@ -572,6 +582,153 @@ json action_json(const intel::ActionRecord& a) {
 intel::Environment Engine::environment() const {
     if (_opts.environment) return *_opts.environment;
     return intel::Environment::detect();
+}
+
+namespace {
+
+json impact_json(const intel::Impact& im) {
+    return {{"severity", intel::severity_id(im.severity)}, {"headline", im.headline},
+            {"details", im.details}, {"commands", im.commands}, {"recover", im.recover}};
+}
+
+// Label of a scanned folder, or of the folder holding a scanned file
+const intel::Label* label_for(const Engine::Current* cur, const std::string& path) {
+    if (!cur) return nullptr;
+    std::string key = normalise_scan_path(path);
+    if (auto it = cur->by_path.find(key); it != cur->by_path.end()) return &cur->cls.label_of(it->second);
+    auto slash = key.find_last_of('\\');
+    if (slash == std::string::npos) return nullptr;
+    if (auto it = cur->by_path.find(key.substr(0, slash == 2 ? 3 : slash)); it != cur->by_path.end()) {
+        for (const FileNode* f : it->second->child_files)
+            if (normalise_scan_path(f->path) == key) return &cur->cls.label_of(f, it->second);
+        return &cur->cls.label_of(it->second);
+    }
+    return nullptr;
+}
+
+intel::Impact impact_of(const Engine::Current* cur, const intel::Environment& env,
+                        const std::string& path, const std::string& duplicate_of) {
+    intel::ImpactContext ctx{env.dirs, env.path_dirs};
+    return intel::assess_impact(path, label_for(cur, path), ctx, duplicate_of);
+}
+
+} // namespace
+
+json Engine::impact(const std::string& path, const std::string& duplicate_of) const {
+    std::shared_ptr<const Current> cur;
+    {
+        std::shared_lock lock(_result_mtx);
+        cur = _current;
+    }
+    auto env = cur ? cur->env : environment();
+    return impact_json(impact_of(cur.get(), env, path, duplicate_of));
+}
+
+// ── Knowledge graph ──────────────────────────────────────────────
+
+namespace {
+
+json node_json(const intel::GraphNode& n) {
+    json j = {{"id", n.id}, {"kind", intel::node_kind_id(n.kind)}, {"name", n.name},
+              {"size", n.size}, {"files", n.files}};
+    if (!n.path.empty()) j["path"] = n.path;
+    if (n.modified) j["modified"] = n.modified;
+    if (n.kind == intel::NodeKind::Folder) {
+        j["role"] = intel::role_id(n.role);
+        j["risk"] = intel::risk_id(n.risk);
+        if (n.has_category) j["category"] = intel::category_id(n.category);
+        if (!n.rule.empty()) j["rule"] = n.rule;
+        if (!n.owner.empty()) j["owner"] = n.owner;
+        if (!n.reason.empty()) j["reason"] = n.reason;
+    }
+    if (n.kind == intel::NodeKind::Owner) j["installed"] = n.installed;
+    return j;
+}
+
+std::string lower_copy(std::string s) {
+    for (auto& c : s) c = char(std::tolower(static_cast<unsigned char>(c)));
+    return s;
+}
+
+} // namespace
+
+json Engine::graph_overview() const {
+    auto cur = current_or_throw();
+    const auto& g = cur->graph;
+    std::vector<const intel::GraphNode*> owners, projects, folders;
+    json roles = json::array(), cats = json::array();
+    for (const auto& n : g.nodes) {
+        switch (n.kind) {
+            case intel::NodeKind::Owner:    if (n.size) owners.push_back(&n); break;
+            case intel::NodeKind::Project:  projects.push_back(&n); break;
+            case intel::NodeKind::Folder:   folders.push_back(&n); break;
+            case intel::NodeKind::Role:     roles.push_back(node_json(n)); break;
+            case intel::NodeKind::Category: cats.push_back(node_json(n)); break;
+        }
+    }
+    auto top = [](std::vector<const intel::GraphNode*>& v, size_t n) {
+        std::stable_sort(v.begin(), v.end(), [](auto* a, auto* b) { return a->size > b->size; });
+        json out = json::array();
+        for (size_t i = 0; i < v.size() && i < n; ++i) out.push_back(node_json(*v[i]));
+        return out;
+    };
+    size_t n_owners = owners.size(), n_projects = projects.size(), n_folders = folders.size();
+    return {{"scan_path", cur->result.root ? cur->result.root->path : ""},
+            {"total_size", cur->result.total_size},
+            {"counts", {{"nodes", g.nodes.size()}, {"edges", g.edges.size()},
+                        {"owners", n_owners}, {"projects", n_projects}, {"folders", n_folders}}},
+            {"roles", std::move(roles)}, {"categories", std::move(cats)},
+            {"owners", top(owners, 15)}, {"projects", top(projects, 10)},
+            {"folders", top(folders, 15)}, {"stale", !removed_since(cur->finished_at).empty()}};
+}
+
+json Engine::graph_search(const std::string& query, const std::string& kind, size_t limit) const {
+    auto cur = current_or_throw();
+    const std::string q = lower_copy(query);
+    std::vector<const intel::GraphNode*> hits;
+    for (const auto& n : cur->graph.nodes) {
+        if (!kind.empty() && kind != intel::node_kind_id(n.kind)) continue;
+        if (!q.empty() && lower_copy(n.name).find(q) == std::string::npos &&
+            lower_copy(n.owner).find(q) == std::string::npos &&
+            lower_copy(n.path).find(q) == std::string::npos)
+            continue;
+        hits.push_back(&n);
+    }
+    std::stable_sort(hits.begin(), hits.end(), [](auto* a, auto* b) { return a->size > b->size; });
+    json out = json::array();
+    for (size_t i = 0; i < hits.size() && i < limit; ++i) out.push_back(node_json(*hits[i]));
+    return {{"query", query}, {"count", hits.size()}, {"nodes", std::move(out)}};
+}
+
+json Engine::graph_node(const std::string& id, size_t limit) const {
+    auto cur = current_or_throw();
+    const auto& g = cur->graph;
+    auto it = g.by_id.find(id);
+    if (it == g.by_id.end()) throw NotFoundError("No such node: " + id);
+    uint32_t i = it->second;
+    auto edges = [&](const std::vector<uint32_t>& idx, bool outgoing) {
+        std::vector<std::pair<const intel::GraphEdge*, const intel::GraphNode*>> v;
+        for (uint32_t e : idx) {
+            const auto& ed = g.edges[e];
+            v.push_back({&ed, &g.nodes[outgoing ? ed.to : ed.from]});
+        }
+        std::stable_sort(v.begin(), v.end(), [](auto& a, auto& b) { return a.second->size > b.second->size; });
+        json out = json::array();
+        for (size_t k = 0; k < v.size() && k < limit; ++k) {
+            json n = node_json(*v[k].second);
+            n["rel"] = v[k].first->rel;
+            out.push_back(std::move(n));
+        }
+        return std::make_pair(std::move(out), v.size());
+    };
+    auto [out, n_out] = edges(g.out[i], true);
+    auto [in, n_in] = edges(g.in[i], false);
+    json j = node_json(g.nodes[i]);
+    j["out"] = std::move(out);
+    j["out_count"] = n_out;
+    j["in"] = std::move(in);
+    j["in_count"] = n_in;
+    return j;
 }
 
 json Engine::categories() const {
@@ -665,9 +822,13 @@ json Engine::advice() const {
     struct Sum { uint64_t all = 0, safe = 0; size_t n = 0; };
     std::unordered_map<std::string, Sum> totals;
     json items = json::array();
-    for (const auto& s : a.items) {
+    for (auto s : a.items) {
+        // What removing it would do; something that breaks is never "safe"
+        auto im = impact_of(cur.get(), cur->env, s.path, "");
+        if (im.severity == intel::Severity::Breaks) s.risk = intel::Risk::Careful;
         items.push_back({{"id", s.id}, {"group", s.group}, {"path", s.path}, {"name", s.name},
                          {"is_dir", s.is_dir}, {"size", s.size}, {"files", s.files},
+                         {"impact", impact_json(im)},
                          {"modified", s.modified}, {"risk", intel::risk_id(s.risk)},
                          {"fix", intel::fix_id(s.fix)}, {"confidence", s.confidence},
                          {"rule", s.rule}, {"owner", s.owner}, {"reason", s.reason},
@@ -740,9 +901,19 @@ json Engine::duplicates(size_t max_groups) const {
             uint64_t w = g.size * (files.size() - 1);
             wasted += w;
             ++count;
-            if (groups.size() < max_groups)
+            if (groups.size() < max_groups) {
+                // What removing each copy would do, assuming another copy stays
+                bool any_breaks = false;
+                for (size_t i = 0; i < files.size(); ++i) {
+                    const std::string other = files[i ? 0 : 1]["path"].get<std::string>();
+                    auto im = impact_of(_dup_scan.get(), _dup_scan->env,
+                                        files[i]["path"].get<std::string>(), other);
+                    any_breaks |= im.severity == intel::Severity::Breaks;
+                    files[i]["impact"] = impact_json(im);
+                }
                 groups.push_back({{"size", g.size}, {"hash", g.hash}, {"wasted", w},
-                                  {"files", std::move(files)}});
+                                  {"breaks", any_breaks}, {"files", std::move(files)}});
+            }
         }
     }
     j["groups"] = std::move(groups);
@@ -799,11 +970,14 @@ json Engine::recycle(const std::vector<RecycleItem>& items, bool dry_run, const 
         std::shared_lock lock(_result_mtx);
         cur = _current;
     }
-    const auto dirs = cur ? cur->env.dirs : environment().dirs;
+    const auto env  = cur ? cur->env : environment();
+    const auto& dirs = env.dirs;
 
     json plan = json::array();
     uint64_t bytes = 0;
     std::vector<RecycleItem> todo;
+    std::vector<std::string> unconfirmed;   // would break something, not acknowledged
+    std::map<std::string, json> impacts;    // path -> what removing it does
     for (const auto& it : items) {
         // A leftover of an uninstalled program may be recycled even under
         // Program Files: there is nothing left to uninstall it with. The
@@ -821,19 +995,36 @@ json Engine::recycle(const std::vector<RecycleItem>& items, bool dry_run, const 
             if (auto f = cur->by_path.find(normalise_scan_path(it.path)); f != cur->by_path.end())
                 size = f->second->size;
         if (!size && problem.empty() && fs::is_regular_file(p, ec)) size = fs::file_size(p, ec);
-        plan.push_back({{"path", it.path}, {"keep_folder", it.keep_folder}, {"size", size},
-                        {"ok", problem.empty()}, {"problem", problem}});
-        if (problem.empty()) { bytes += size; todo.push_back(it); }
+        json entry = {{"path", it.path}, {"keep_folder", it.keep_folder}, {"size", size},
+                      {"ok", problem.empty()}, {"problem", problem}};
+        if (problem.empty()) {
+            // Say what removing it does; what breaks needs an explicit yes
+            auto im = impact_of(cur.get(), env, it.path, it.duplicate_of);
+            bool needs_ack = im.severity == intel::Severity::Breaks;
+            entry["impact"] = impact_json(im);
+            entry["needs_ack"] = needs_ack;
+            impacts[it.path] = entry["impact"];
+            if (needs_ack && !it.acknowledged)
+                unconfirmed.push_back(fs::path(u8path(it.path)).filename().string() + ": " + im.headline);
+            bytes += size;
+            todo.push_back(it);
+        }
+        plan.push_back(std::move(entry));
     }
     json summary = {{"dry_run", dry_run}, {"items", plan}, {"bytes", bytes},
-                    {"count", todo.size()}, {"blocked", items.size() - todo.size()}};
+                    {"count", todo.size()}, {"blocked", items.size() - todo.size()},
+                    {"unconfirmed", unconfirmed.size()}};
     if (dry_run) return summary;
+    if (!unconfirmed.empty())
+        throw BadRequestError("Nothing was removed. " + std::to_string(unconfirmed.size()) +
+                              (unconfirmed.size() == 1 ? " item breaks" : " items break") +
+                              " something and needs your confirmation first. " + unconfirmed.front());
     if (todo.empty()) throw BadRequestError(plan.front().value("problem", "Nothing can be removed"));
 
     std::string t = !title.empty() ? title
                   : "Moved " + std::to_string(todo.size()) +
                         (todo.size() == 1 ? " item" : " items") + " to the Recycle Bin";
-    start_job("recycle", bytes, [this, todo, t](std::atomic<uint64_t>& done,
+    start_job("recycle", bytes, [this, todo, t, impacts](std::atomic<uint64_t>& done,
                                                 const std::atomic<bool>& cancel) {
         json data_items = json::array(), result_items = json::array();
         uint64_t freed = 0, skipped = 0;
@@ -843,9 +1034,12 @@ json Engine::recycle(const std::vector<RecycleItem>& items, bool dry_run, const 
             auto r = intel::recycle(it.path, it.keep_folder, &done, &cancel);
             json entries = json::array();
             for (const auto& e : r.entries) entries.push_back(entry_json(e));
-            data_items.push_back({{"path", it.path}, {"keep_folder", it.keep_folder},
-                                  {"bytes", r.bytes}, {"skipped", r.skipped}, {"error", r.error},
-                                  {"entries", std::move(entries)}});
+            json rec = {{"path", it.path}, {"keep_folder", it.keep_folder},
+                        {"bytes", r.bytes}, {"skipped", r.skipped}, {"error", r.error},
+                        {"entries", std::move(entries)}};
+            // Remember what removing it was expected to do, for Activity
+            if (auto f = impacts.find(it.path); f != impacts.end()) rec["impact"] = f->second;
+            data_items.push_back(std::move(rec));
             result_items.push_back({{"path", it.path}, {"bytes", r.bytes},
                                     {"skipped", r.skipped}, {"error", r.error}});
             freed   += r.bytes;

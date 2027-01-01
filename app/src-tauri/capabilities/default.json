@@ -1,12 +1,20 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Permissions for the main window",
-  "windows": ["main"],
+  "description": "Permissions for the main window and the drive widget",
+  "windows": [
+    "main",
+    "widget-*"
+  ],
   "permissions": [
     "core:default",
     "dialog:allow-open",
     "opener:allow-open-url",
-    "notification:default"
+    "notification:default",
+    "core:window:allow-start-dragging",
+    "core:window:allow-set-size",
+    "core:window:allow-set-fullscreen",
+    "core:window:allow-is-fullscreen",
+    "core:event:default"
   ]
 }

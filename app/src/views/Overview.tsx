@@ -4,8 +4,10 @@ import type { CategoriesResponse, ExtensionStat, FileItem, NodeResponse, ScanRes
 import { baseName, formatAgo, formatBytes, formatCount, formatDuration, formatPct, middleEllipsis } from "../lib/format";
 import { categoryById, categoryOf, OTHER_COLOR, rankColor, ROLE_COLORS } from "../lib/colors";
 import { LoadError, Loading, PageHead, RevealButton, Stat } from "../components/common";
+import { Donut, Figure, fullWords } from "../components/Charts";
 import { RankedList } from "../components/RankedList";
-import { IconBroom, IconRefresh, IconShield, IconSunburst } from "../components/Icons";
+import { IconAtlas, IconBroom, IconRefresh, IconShield, IconSunburst } from "../components/Icons";
+import { openAtlas } from "./Atlas";
 import { canElevate } from "../lib/platform";
 
 export function OverviewView() {
@@ -58,41 +60,22 @@ export function OverviewView() {
     <>
       <PageHead
         title={`Overview of ${baseName(result.scan_path)}`}
-        sub={<>Scanned <span className="selectable">{result.scan_path}</span> {formatAgo(result.finished_at)}, in {formatDuration(result.elapsed)}.</>}
+sub={<><span className="selectable">{result.scan_path}</span>, scanned {formatAgo(result.finished_at)} in {formatDuration(result.elapsed)}</>}
         actions={<>
           <button className="btn" onClick={() => startScan(result.scan_path, false).catch((e) => notify(e.message, true))}><IconRefresh /> Rescan</button>
-          <button className="btn primary" onClick={() => go("explore", result.scan_path)}><IconSunburst /> Explore</button>
+          <button className="btn" onClick={() => go("explore", result.scan_path)}><IconSunburst /> Explore</button>
+          <button className="btn" onClick={() => openAtlas(go, "overview", { kind: "folder", path: result.scan_path })}><IconAtlas /> Open the Atlas</button>
         </>}
       />
       <div className="page">
-        <div className="stats">
-          <Stat label="Total size" value={formatBytes(result.total_size)} accent note="Everything found in this scan" />
-          {result.volume ? (
-            <Stat
-              label="Space left"
-              value={formatBytes(result.volume.free)}
-              accent
-              note={`free of ${formatBytes(result.volume.total)} on ${driveNames(result.volume.drives)}`}
-            />
-          ) : null}
-          <Stat label="Files" value={formatCount(result.total_files)} note={`in ${formatCount(result.total_dirs)} folders`} />
-          <Stat
-            label="Not readable"
-            value={formatCount(skipped)}
-            note={!skipped ? "Every folder was read"
-              : elevated ? "Locked even for administrators"
-              : "Admin-only folders Windows keeps private"}
-          />
-        </div>
-
         {freeable && freeable.total > 0 && (
           <div className="banner cta">
-            <IconBroom style={{ width: 18, height: 18, color: "var(--gold)" }} />
+            <span className="cta-icon"><IconBroom /></span>
             <span className="grow">
               You can free about <b>{formatBytes(freeable.total)}</b>
-              {freeable.safe > 0 ? <>, {formatBytes(freeable.safe)} of it safely</> : null}: caches, build output, leftovers and old downloads.
+              {freeable.safe > 0 ? <>, {formatBytes(freeable.safe)} of it safely</> : null}.
             </span>
-            <button className="btn small primary" onClick={() => go("cleanup")}>Clean up</button>
+            <button className="btn primary" onClick={() => go("cleanup")}>Clean up</button>
           </div>
         )}
 
@@ -101,6 +84,26 @@ export function OverviewView() {
           elevated={elevated}
           onElevate={canElevate && !elevated && skipped > 0 ? () => restartAsAdmin(result.scan_path) : undefined}
         />
+
+        <div className="stats">
+          <Stat label="Total size" value={formatBytes(result.total_size)} note="Everything in this scan" />
+          {result.volume ? (
+            <Stat
+              label="Space left"
+              value={formatBytes(result.volume.free)}
+              note={`free of ${formatBytes(result.volume.total)} on ${driveNames(result.volume.drives)}`}
+            />
+          ) : null}
+          <Stat label="Files" value={formatCount(result.total_files)} note={`in ${formatCount(result.total_dirs)} folders`} />
+          {skipped > 0 && (
+          <Stat
+            label="Private folders"
+            value={formatCount(skipped)}
+            note={elevated ? "Locked even for administrators"
+              : "Admin-only folders Windows keeps private"}
+          />
+          )}
+        </div>
 
         <section className="glass card">
           <div className="card-head">
@@ -260,11 +263,11 @@ function DriveSpace({ result, elevated, onElevate }: {
   const other = rest - table;
   const segs = v.complete
     ? [
-        { label: "Files found", value: found, color: "var(--gold)",
+        { label: "Files found", value: found, color: "var(--blue)",
           note: "Everything this scan lists, as stored on disk" },
-        ...(table > 0 ? [{ label: "Drive's file table", value: table, color: "var(--warn)",
+        ...(table > 0 ? [{ label: "Drive's file table", value: table, color: "#62bdf0",
           note: "Where Windows keeps track of every file; very small files live inside it" }] : []),
-        { label: elevated ? "Other system space" : "Hidden by Windows", value: other, color: "var(--red)",
+        { label: elevated ? "Other system space" : "Hidden by Windows", value: other, color: "#f2b824",
           note: elevated
             ? `Windows' own bookkeeping that no listing shows${result.skipped ? `, plus ${formatCount(result.skipped)} folders locked even for administrators` : ""}`
             : `In use, but no app can list it without admin rights: restore points, ${
@@ -273,8 +276,8 @@ function DriveSpace({ result, elevated, onElevate }: {
         { label: "Free", value: v.free, color: "var(--free)", note: "Space left for new files" },
       ]
     : [
-        { label: "This folder", value: found, color: "var(--gold)", note: "What this scan lists, as stored on disk" },
-        { label: "Rest of the drive", value: rest, color: "var(--brass)", note: "Used by everything outside this folder" },
+        { label: "This folder", value: found, color: "var(--blue)", note: "What you scanned" },
+        { label: "Rest of the drive", value: rest, color: "var(--brass)", note: "Everything outside this folder" },
         { label: "Free", value: v.free, color: "var(--free)", note: "Space left for new files" },
       ];
   // Explorer-style sizes count hard-linked Windows files twice; say why the list adds up to more
@@ -282,31 +285,22 @@ function DriveSpace({ result, elevated, onElevate }: {
 
   return (
     <section className="glass card">
-      <div className="card-head">
-        <div>
-          <h2 className="card-title">Drive space</h2>
-          <div className="card-sub">{where} · {formatBytes(v.total)} in total</div>
+      <div className="space">
+        <Donut size={176} slices={segs} label={segs.map((s) => `${s.label} ${formatBytes(s.value)}`).join(", ")}>
+          <span className="donut-value"><Figure text={formatBytes(v.free)} /></span>
+          <span className="donut-label">free</span>
+        </Donut>
+        <div className="space-side">
+          <h2 className="space-verdict">{fullWords(v.used / v.total)} <span>on {where.replace(/\\$/, "")}, {formatBytes(v.total)} in total.</span></h2>
+          {segs.map((s) => (
+            <div className="space-row" key={s.label}>
+              <span className="swatch" style={{ background: s.color }} />
+              <span className="grow"><b>{s.label}</b><span className="space-note">{s.note}</span></span>
+              <span className="space-value">{formatBytes(s.value)}</span>
+              <span className="space-pct">{formatPct(s.value / v.total)}</span>
+            </div>
+          ))}
         </div>
-        <div className="space-free">
-          <div className="big">{formatBytes(v.free)}</div>
-          <div className="lbl">left · {formatPct(v.free / v.total)} free</div>
-        </div>
-      </div>
-      <div className="strip" role="img"
-        aria-label={segs.map((s) => `${s.label} ${formatBytes(s.value)}`).join(", ")}>
-        {segs.map((s) => (
-          <span key={s.label} style={{ flexGrow: s.value, flexBasis: 0, background: s.color }}
-            title={`${s.label}: ${formatBytes(s.value)}`} />
-        ))}
-      </div>
-      <div className="space-legend">
-        {segs.map((s) => (
-          <div key={s.label}>
-            <div className="space-label"><span className="swatch" style={{ background: s.color }} />{s.label}</div>
-            <div className="space-value">{formatBytes(s.value)}</div>
-            <div className="space-note">{s.note}</div>
-          </div>
-        ))}
       </div>
       {onElevate && (
         <div className="space-admin">
@@ -320,9 +314,7 @@ function DriveSpace({ result, elevated, onElevate }: {
       )}
       {listedMore && (
         <div className="space-foot">
-          The sizes below add up to {formatBytes(result.total_size)}, the way File Explorer counts them. On disk
-          they take {formatBytes(result.allocated)}: some Windows files appear in two folders but are stored once,
-          and tiny files take no space of their own.
+          Below, sizes add up to {formatBytes(result.total_size)}, as File Explorer counts them. That includes a few files Windows lists twice.
         </div>
       )}
     </section>

@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "disktree": {
+      "command": "${LOCALAPPDATA}/DiskTree/disktree-engine.exe",
+      "args": ["mcp"]
+    }
+  }
+}

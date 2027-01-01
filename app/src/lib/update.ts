@@ -14,7 +14,11 @@ export function isNewer(candidate: string, current: string): boolean {
   return false;
 }
 
+/** Microsoft Store builds get updates from the Store, so they never check GitHub. */
+export const STORE_BUILD = import.meta.env.VITE_DISKTREE_STORE === "1";
+
 export async function checkForUpdate(current: string): Promise<UpdateInfo | null> {
+  if (STORE_BUILD) return null;
   try {
     const res = await fetch(RELEASES_API, { headers: { Accept: "application/vnd.github+json" } });
     if (!res.ok) return null;

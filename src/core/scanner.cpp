@@ -1,4 +1,5 @@
 #include "disktree/core/scanner.hpp"
+#include "disktree/core/mft.hpp"
 
 #include <filesystem>
 #include <system_error>
@@ -375,6 +376,16 @@ ScanResult Scanner::scan(const fs::path& root, Config config) {
 
     auto start = std::chrono::steady_clock::now();
     _progress.set_phase(ScanPhase::Scanning);
+
+#ifdef _WIN32
+    if (config.use_mft && abs_root.has_root_path() && abs_root.relative_path().empty()) {
+        if (auto fast = ntfs::scan_volume(abs_root, config, _progress)) {
+            _progress.set_phase(ScanPhase::Building);
+            return std::move(*fast);
+        }
+        // Not possible here (no administrator rights, not NTFS, ...): walk the folders
+    }
+#endif
 
     auto arena         = std::make_unique<ScanArena>();
     DirNode* root_node = arena->alloc_dir();

@@ -34,7 +34,7 @@ export function SearchView() {
 
   return (
     <>
-      <PageHead title="Search" sub="Find files and folders by name in the current scan. Results are sorted by size, biggest first." />
+      <PageHead title="Search" sub="Find a file or folder by name." />
       <div className="page">
         <div className="glass search-bar">
           <IconSearch style={{ width: 20, height: 20, color: "var(--text-3)" }} />

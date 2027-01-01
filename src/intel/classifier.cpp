@@ -1,4 +1,5 @@
 #include "disktree/intel/classifier.hpp"
+#include "disktree/intel/impact.hpp"
 #include "disktree/core/scanner.hpp"
 #include "disktree/core/snapshot.hpp"
 
@@ -449,7 +450,7 @@ bool never_leftover(const std::string& key) {
 // ── Environment ──────────────────────────────────────────────────
 
 Environment Environment::detect() {
-    return {platform::known_dirs(), platform::installed_apps()};
+    return {platform::known_dirs(), platform::installed_apps(), path_dirs_from_env()};
 }
 
 // ── Classification lookups ───────────────────────────────────────

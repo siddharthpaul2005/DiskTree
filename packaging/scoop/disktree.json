@@ -1,11 +1,11 @@
 {
-  "version": "1.0.0",
-  "description": "Fast disk usage analyzer with CLI, TUI and web treemap views",
+  "version": "1.3.0",
+  "description": "Disk space analyzer for Windows: scans, cleanup that says what breaks, duplicates and history (command-line engine)",
   "homepage": "https://github.com/siddharthpaul2005/DiskTree",
   "license": "MIT",
   "architecture": {
     "64bit": {
-      "url": "https://github.com/siddharthpaul2005/DiskTree/releases/download/v1.0.0/disktree-windows-x64.exe#/disktree.exe"
+      "url": "https://github.com/siddharthpaul2005/DiskTree/releases/download/v1.3.0/disktree-windows-x64.exe#/disktree.exe"
     }
   },
   "bin": "disktree.exe",

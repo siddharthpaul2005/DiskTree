@@ -9,7 +9,11 @@ export default defineConfig({
   define: { __APP_VERSION__: JSON.stringify(pkg.version) },
   // Don't watch the Rust build output: cargo locks those files while writing them
   server: { port: 1420, strictPort: true, host: "127.0.0.1", watch: { ignored: ["**/src-tauri/**"] } },
-  build: { target: "es2022", outDir: "dist", sourcemap: false, chunkSizeWarningLimit: 800 },
+  build: {
+    target: "es2022", outDir: "dist", sourcemap: false, chunkSizeWarningLimit: 800,
+    // Two pages: the app, and the small always-on-top drive widget
+    rollupOptions: { input: { main: "index.html", widget: "widget.html" } },
+  },
   test: {
     environment: "jsdom",
     include: ["src/**/*.test.ts", "src/**/*.test.tsx"],

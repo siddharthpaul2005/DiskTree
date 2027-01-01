@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.28)
-project(disktree VERSION 1.2.1 LANGUAGES CXX)
+project(disktree VERSION 1.3.0 LANGUAGES CXX)
 
 # Static MSVC runtime only for the static triplet (single shippable .exe).
 # The dev preset uses vcpkg's dynamic x64-windows triplet, whose libraries
@@ -55,20 +55,26 @@ add_library(disktree_core STATIC
     src/utils/thread_pool.cpp
     src/core/arena.cpp
     src/core/scanner.cpp
+    src/core/mft.cpp
     src/core/builder.cpp
     src/core/index.cpp
     src/core/snapshot.cpp
     src/core/snapshot_store.cpp
     src/platform/drives.cpp
     src/platform/system.cpp
+    src/platform/hardware.cpp
+    src/platform/disk_health.cpp
     src/intel/classifier.cpp
     src/intel/advisor.cpp
     src/intel/duplicates.cpp
     src/intel/store.cpp
     src/intel/actions.cpp
     src/intel/history.cpp
+    src/intel/graph.cpp
+    src/intel/impact.cpp
     src/service/engine.cpp
     src/service/api_server.cpp
+    src/service/mcp_server.cpp
     src/export/json_export.cpp
     src/export/csv_export.cpp
     src/interfaces/tui/app.cpp
@@ -101,7 +107,7 @@ target_link_libraries(disktree_core
 )
 
 if(WIN32)
-    target_link_libraries(disktree_core PUBLIC shell32 ole32 advapi32)
+    target_link_libraries(disktree_core PUBLIC shell32 ole32 oleaut32 advapi32 dxgi wbemuuid)
 endif()
 
 # ── Executable ──────────────────────────────────────────────────

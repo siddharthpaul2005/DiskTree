@@ -157,6 +157,7 @@ struct ScanResult {
     std::vector<ScanError>  skipped;
     bool                    cancelled = false;  // stopped early via Config::cancel
     std::string             platform;   // "windows", "linux", "macos"
+    std::string             method = "walk"; // "walk" (folder by folder) or "mft" (NTFS file table)
 
     // Arena owns ALL FileNode and DirNode memory.
     // Must be last — destroyed after root pointer is gone.

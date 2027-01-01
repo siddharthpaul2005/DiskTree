@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
 import { useApp } from "../state";
-import type { ActionRecord } from "../lib/types";
+import type { ActionRecord, Impact } from "../lib/types";
 import { formatAgo, formatBytes, formatCount, middleEllipsis } from "../lib/format";
 import { Empty, LoadError, Loading, PageHead } from "../components/common";
-import { ConfirmDialog, useActionRunner } from "../components/actions";
+import { ConfirmDialog, ImpactBadge, ImpactDetails, useActionRunner } from "../components/actions";
 import { IconHistory, IconUndo } from "../components/Icons";
 
 const STATE_TEXT: Record<ActionRecord["state"], string> = {
@@ -40,7 +40,7 @@ export function ActivityView() {
     <>
       <PageHead
         title="Activity"
-        sub="Every cleanup DiskTree has done, newest first. Recycled items and moved folders can be put back exactly where they were."
+        sub="Everything you've cleaned up. Changed your mind? Put it back from here."
       />
       <div className="page">
         {error ? <LoadError message={error} onRetry={() => setAttempt((x) => x + 1)} /> : !list ? <Loading /> : list.length === 0 ? (
@@ -67,6 +67,7 @@ export function ActivityView() {
                       {middleEllipsis(a.items[0].path, 80)}{a.items.length > 1 ? ` and ${a.items.length - 1} more` : ""}
                     </div>
                   )}
+                  {a.state !== "undone" && <BrokeNote items={a.items} undoable={a.undoable} />}
                   {a.undo_errors && a.undo_errors.length > 0 && (
                     <div className="secondary warn-text">{a.undo_errors.length} items couldn't be restored: {a.undo_errors[0].error}</div>
                   )}
@@ -96,5 +97,39 @@ export function ActivityView() {
       )}
       {ui}
     </>
+  );
+}
+
+/** What a past cleanup broke, as DiskTree warned before it ran, and how to get it back. */
+function BrokeNote({ items, undoable }: { items: ActionRecord["items"]; undoable: boolean }) {
+  const [open, setOpen] = useState(false);
+  const hits = (items ?? []).filter((i): i is typeof i & { impact: Impact } => !!i.impact && i.impact.severity !== "none" && !i.error);
+  if (hits.length === 0) return null;
+  const breaks = hits.filter((i) => i.impact.severity === "breaks");
+  const worst = breaks[0] ?? hits[0];
+  return (
+    <div className={"impact activity-impact " + worst.impact.severity}>
+      <div className="impact-head">
+        <ImpactBadge severity={worst.impact.severity} />
+        <span className="grow">
+          {breaks.length > 0
+            ? `This broke something: ${worst.impact.headline}`
+            : `Needs a reinstall or rebuild: ${worst.impact.headline}`}
+          {hits.length > 1 && ` (and ${hits.length - 1} more)`}
+        </span>
+        <button className="link" onClick={() => setOpen((o) => !o)}>{open ? "Hide" : "How to fix it"}</button>
+      </div>
+      {open && (
+        <div className="impact-details">
+          {undoable && <p>The quickest fix is <b>Undo</b>, which puts everything back as it was.</p>}
+          {hits.map((i) => (
+            <div key={i.path} className="activity-impact-item">
+              <div className="secondary selectable">{middleEllipsis(i.path, 80)}</div>
+              <ImpactDetails impact={i.impact} />
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
   );
 }
